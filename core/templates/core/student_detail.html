@@ -26,11 +26,11 @@
     {% if records %}
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th scope="col">Semester</th><th scope="col" class="right">CA</th><th scope="col" class="right">Attendance</th><th scope="col" class="right">Prev. GPA</th><th scope="col">Signal</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+        <thead><tr><th scope="col">Record</th><th scope="col" class="right">CA</th><th scope="col" class="right">Attendance</th><th scope="col" class="right">Prev. GPA</th><th scope="col">Signal</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
         <tbody>
           {% for r in records %}
           <tr>
-            <td><a class="rowlink" href="{% url 'record_detail' r.pk %}">{{ r.session }}</a><span class="cell-sub">{{ r.get_semester_display }}, entered {{ r.created_at|date:"j M Y" }}</span></td>
+            <td><a class="rowlink" href="{% url 'record_detail' r.pk %}">{% if r.is_course %}{{ r.course_label }}{% else %}All courses{% endif %}</a><span class="cell-sub">{{ r.session }} {{ r.get_semester_display|lower }}, entered {{ r.created_at|date:"j M Y" }}</span></td>
             <td class="right num">{{ r.ca_score|floatformat:"-1" }}%</td>
             <td class="right num">{{ r.attendance_rate|floatformat:"-1" }}%</td>
             <td class="right num">{{ r.previous_gpa }}</td>
@@ -42,7 +42,7 @@
       </table>
     </div>
     {% else %}
-    <div class="empty"><span class="empty-art">{% icon "file" 26 %}</span><h3>No academic record yet</h3><p>Enter this semester's CA score, attendance and the previous GPA to get a first prediction.</p><a class="btn" href="{% url 'record_create' student.pk %}">{% icon "plus" 18 %}Enter a record</a></div>
+    <div class="empty"><span class="empty-art">{% icon "file" 26 %}</span><h3>No academic record yet</h3><p>Enter this semester's CA score, attendance and the previous GPA to get a first prediction, for all courses together or one course at a time.</p><a class="btn" href="{% url 'record_create' student.pk %}">{% icon "plus" 18 %}Enter a record</a></div>
     {% endif %}
   </section>
 
@@ -52,9 +52,24 @@
       {% if current %}
         <p>{% risk_badge current.risk_category "lg" %}</p>
         <p style="margin-top:12px"><strong class="num" style="font-family:var(--font-display);font-size:2.4rem;letter-spacing:-.03em">{{ current.percent }}%</strong> <span class="muted">chance of under-performing</span></p>
-        <p class="muted" style="margin-top:6px">{{ current.predicted_outcome }}, from the {{ current.record.session }} {{ current.record.semester|lower }} semester record.</p>
+        <p class="muted" style="margin-top:6px">{{ current.predicted_outcome }}, from the {{ current.record.session }} {{ current.record.semester|lower }} semester record{% if current.record.is_course %} for {{ current.record.course_label }}, the course where risk is highest. Enter an all-courses record for an overall signal{% endif %}.</p>
       {% else %}<p class="muted">The latest record has no prediction yet.</p>{% endif %}
     </section>
+    {% if course_rows %}
+    <section class="card" aria-labelledby="h-courses">
+      <div class="card-head"><h2 id="h-courses">Course by course</h2><p>{{ course_term }}</p></div>
+      <p class="muted" style="margin-bottom:12px">{% if course_flagged %}{{ course_flagged }} of {{ course_rows|length }} course{{ course_rows|length|pluralize }} flagged as at risk.{% else %}None of the {{ course_rows|length }} course{{ course_rows|length|pluralize }} entered is flagged.{% endif %}</p>
+      <ul class="course-bars">
+        {% for r in course_rows %}
+        <li class="risk-{{ r.prediction.risk_category|lower }}">
+          <div class="course-bars-top"><a href="{% url 'record_detail' r.pk %}">{{ r.course_label }}</a><span class="num">{{ r.prediction.percent }}%</span></div>
+          <div class="course-bars-track" role="img" aria-label="{{ r.prediction.percent }} percent chance of under-performing, {{ r.prediction.risk_category|lower }} risk"><span style="width:{{ r.prediction.percent }}%"></span></div>
+          <div class="course-bars-sub">{% risk_badge r.prediction.risk_category %}<span class="muted">CA {{ r.ca_score|floatformat:"-1" }}%, attendance {{ r.attendance_rate|floatformat:"-1" }}%</span></div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
     {% if points|length > 1 %}
     <section class="card" aria-labelledby="h-trend">
       <div class="card-head"><h2 id="h-trend">Signal over time</h2></div>

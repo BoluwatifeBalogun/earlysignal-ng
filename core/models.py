@@ -96,6 +96,19 @@ class AcademicRecord(models.Model):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="records")
     session = models.CharField(max_length=9, help_text="Academic session, for example 2025/2026.")
     semester = models.CharField(max_length=6, choices=nigeria.SEMESTER_CHOICES)
+    # Left empty for a whole-semester record. Filled in when the record is
+    # about one course the student is taking that semester.
+    course_title = models.CharField(
+        "Course name", max_length=120, blank=True,
+        help_text="For example Software Testing and Quality Assurance.",
+    )
+    course_code = models.CharField(
+        "Course code", max_length=20, blank=True, help_text="Optional, for example SWD 423.",
+    )
+    course_unit = models.PositiveSmallIntegerField(
+        "Credit units", null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(12)],
+        help_text="Optional.",
+    )
     ca_score = models.DecimalField(
         "CA score (%)", max_digits=5, decimal_places=2, validators=PERCENT,
         help_text="Continuous assessment so far, as a percentage of the marks available.",
@@ -128,7 +141,20 @@ class AcademicRecord(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return f"{self.student.student_id} {self.session} {self.semester}"
+        return f"{self.student.student_id} {self.session} {self.semester} {self.course_label}".strip()
+
+    @property
+    def is_course(self) -> bool:
+        return bool(self.course_title)
+
+    @property
+    def course_label(self) -> str:
+        """'SWD 423 Software Testing', or '' for a whole-semester record."""
+        return " ".join(part for part in (self.course_code, self.course_title) if part)
+
+    @property
+    def scope_label(self) -> str:
+        return self.course_label or "All courses"
 
     def clean(self):
         if self.previous_gpa is not None and self.student_id:
@@ -140,6 +166,10 @@ class AcademicRecord(models.Model):
                 )
 
     def save(self, *args, **kwargs):
+        self.course_title = " ".join((self.course_title or "").split())
+        self.course_code = " ".join((self.course_code or "").upper().split())
+        if not self.course_title:
+            self.course_code, self.course_unit = "", None
         self.previous_result = nigeria.normalise_gpa(
             self.previous_gpa, self.student.institution_type
         )

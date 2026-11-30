@@ -122,7 +122,7 @@ passwords, correct or delete records (the prediction is refreshed), retrain the 
 | 2 | Train and compare the algorithms | Random Forest against Logistic Regression, 80/20 split, 5-fold CV, selection rule, hypothesis test, `metrics.json` |
 | 3 | Database, authentication, data entry | `core/models.py`, sign in and roles, student and record forms, CSV import with row-level errors |
 | 4 | Integrate the model and show results | `services/predictor.py`, record page with gauge, explanation, advice and a what-if panel |
-| 5 | History, admin functions, refinement, testing | History with filters and CSV export, user accounts, record correction with audit trail, retraining, dashboard by zone, 52 automated tests, UAT form |
+| 5 | History, admin functions, refinement, testing | History with filters and CSV export, user accounts, record correction with audit trail, retraining, dashboard by zone, 61 automated tests, UAT form |
 
 ## 5. Tools
 
@@ -225,7 +225,13 @@ nearly as well as a forest.
    national case study it needs rewording.
 11. **Calibration and risk bands.** Not in the write-up. Section 3.10.2 should mention
    that the score is calibrated and how the three bands are defined.
-12. **Still to do by the author:** run the user acceptance test with real lecturers
+12. **One-course records.** Added at the author's request: a record can cover a single
+   course (name, optional code and units, that course's CA and attendance, previous GPA).
+   ACADEMIC RECORD gains course_title, course_code and course_unit, so Figure 3.2 and
+   section 3.7.2 need a line for it. The model itself is unchanged and was trained on
+   whole-semester outcomes, so say in Chapter Three that course-level results reuse the
+   semester model and list per-course validation as future work.
+13. **Still to do by the author:** run the user acceptance test with real lecturers
    (3.10.3), put the code under Git (3.6), and decide how first-semester students with
    no previous result are handled. See docs/AUDIT.md.
 

@@ -19,6 +19,7 @@ IMPORT_COLUMNS = [
     "department", "level", "session", "semester",
     "ca_score", "attendance_rate", "previous_gpa",
 ]
+OPTIONAL_COLUMNS = ["course_code", "course_title", "course_unit"]
 MAX_IMPORT_ROWS = 2000
 
 
@@ -171,6 +172,17 @@ def import_csv(uploaded, user, predict: bool = True) -> dict:
             semester = _match(row["semester"], semesters, "Semester")
             ca = _decimal(row, "ca_score", 0, 100, "CA score", percent=True)
             attendance = _decimal(row, "attendance_rate", 0, 100, "Attendance", percent=True)
+            # Optional: a row that names a course is a one-course record.
+            course_title = " ".join(row.get("course_title", row.get("course_name", "")).split())
+            course_code = " ".join(row.get("course_code", "").upper().split())
+            unit_text = row.get("course_unit", "")
+            if (course_code or unit_text) and not course_title:
+                raise ValueError("course_title is empty, but the row has a course code or unit")
+            course_unit = None
+            if course_title and unit_text:
+                if not unit_text.isdigit() or not 1 <= int(unit_text) <= 12:
+                    raise ValueError(f"Course unit '{unit_text}' must be a whole number from 1 to 12")
+                course_unit = int(unit_text)
 
             is_new = False
             with transaction.atomic():
@@ -202,15 +214,18 @@ def import_csv(uploaded, user, predict: bool = True) -> dict:
                                f"Previous GPA ({student.gpa_scale:.2f} scale)")
                 if AcademicRecord.objects.filter(
                     student=student, session=session, semester=semester,
+                    course_title__iexact=course_title,
                     ca_score=ca, attendance_rate=attendance, previous_gpa=gpa,
                 ).exists():
                     duplicates += 1
                     continue
                 record = AcademicRecord(
                     student=student, session=session, semester=semester,
+                    course_title=course_title, course_code=course_code, course_unit=course_unit,
                     ca_score=ca, attendance_rate=attendance, previous_gpa=gpa,
                     entered_by=user,
                 )
+                record.full_clean(exclude=["previous_result"])
                 record.save()
             # Counted only once the whole row has been committed.
             created_records.append(record)
@@ -233,5 +248,6 @@ def import_csv(uploaded, user, predict: bool = True) -> dict:
         "new_students": new_students,
         "duplicates": duplicates,
         "predicted": predicted,
+        "courses": sum(r.is_course for r in created_records),
         "errors": errors,
     }

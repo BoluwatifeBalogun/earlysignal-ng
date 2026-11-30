@@ -15,6 +15,8 @@ from django.db.models import Count, Q
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import urlencode
 from django.views.decorators.http import require_GET, require_POST
 
 from ml import pipeline
@@ -111,6 +113,21 @@ def api_try(request):
         "model_name")})
 
 
+def current_signals(predictions):
+    """Each student's current signal: their latest whole-semester prediction.
+    A student who only has course records is represented by the course where
+    the risk is highest, so one good course never hides a weak one."""
+    semester, course = {}, {}
+    for p in predictions:  # oldest first, so the last whole-semester one wins
+        sid = p.record.student_id
+        if p.record.is_course:
+            if sid not in course or p.probability >= course[sid].probability:
+                course[sid] = p
+        else:
+            semester[sid] = p
+    return {**course, **semester}
+
+
 # ---------------------------------------------------------------- dashboard
 
 @login_required
@@ -124,10 +141,7 @@ def dashboard(request):
 
     predictions = (Prediction.objects.select_related("record__student")
                    .filter(record__student__in=students).order_by("record__created_at", "id"))
-    latest = {}
-    for p in predictions:  # last one wins: each student's current signal
-        latest[p.record.student_id] = p
-    current = list(latest.values())
+    current = list(current_signals(predictions).values())
     total = len(current)
     risk_counts = Counter(p.risk_category for p in current)
 
@@ -195,10 +209,9 @@ def student_list(request):
     if inst_type in nigeria.INSTITUTION_TYPES:
         qs = qs.filter(institution_type=inst_type)
     page = Paginator(qs, 20).get_page(request.GET.get("page"))
-    latest = {}
-    for p in (Prediction.objects.filter(record__student__in=list(page.object_list))
-              .select_related("record").order_by("record__created_at", "id")):
-        latest[p.record.student_id] = p
+    latest = current_signals(
+        Prediction.objects.filter(record__student__in=list(page.object_list))
+        .select_related("record").order_by("record__created_at", "id"))
     for s in page.object_list:
         s.signal = latest.get(s.id)
     params = request.GET.copy()
@@ -268,49 +281,82 @@ def _band_evidence(band):
 def student_detail(request, pk):
     student = get_object_or_404(Student, pk=pk)
     records = list(student.records.select_related("prediction", "entered_by").order_by("created_at"))
+    # The trend line follows whole-semester records only; courses are compared
+    # side by side in their own card.
     points = [
         {"label": f"{r.session} {r.semester}", "pct": r.prediction.percent,
          "risk": r.prediction.risk_category}
-        for r in records if r.has_prediction
+        for r in records if r.has_prediction and not r.is_course
     ]
-    # Sparkline geometry for the signal over time (viewBox 0 0 300 80).
     n = len(points)
     for i, pt in enumerate(points):
         pt["x"] = round(20 + (260 * i / (n - 1) if n > 1 else 130), 1)
         pt["y"] = round(70 - pt["pct"] * 0.6, 1)
+
+    # Latest prediction per course in the most recent semester that has any.
+    courses, course_term = {}, None
+    for r in reversed(records):
+        if not (r.is_course and r.has_prediction):
+            continue
+        term = (r.session, r.semester)
+        course_term = course_term or term
+        if term == course_term:
+            courses.setdefault(r.course_label.lower(), r)
+    course_rows = sorted(courses.values(), key=lambda r: -r.prediction.probability)
+    signal = current_signals(r.prediction for r in records if r.has_prediction).get(student.pk)
     return render(request, "core/student_detail.html", {
         "bands": _band_lines(),
         "student": student,
         "records": list(reversed(records)),
         "points": points,
         "polyline": " ".join(f"{p['x']},{p['y']}" for p in points),
-        "current": records[-1].prediction if records and records[-1].has_prediction else None,
+        "current": signal,
+        "course_rows": course_rows,
+        "course_term": f"{course_term[0]} {course_term[1].lower()} semester" if course_term else "",
+        "course_flagged": sum(r.prediction.risk_category != Prediction.LOW for r in course_rows),
     })
 
 
 # ---------------------------------------------------------------- records
 
+def _course_names(student):
+    """Courses already entered for students of the same department, to save typing."""
+    return sorted(set(
+        AcademicRecord.objects.filter(student__department=student.department,
+                                      student__institution=student.institution)
+        .exclude(course_title="").values_list("course_title", flat=True)[:300]))
+
+
 @login_required
 def record_create(request, pk):
     student = get_object_or_404(Student, pk=pk)
-    form = RecordForm(request.POST or None, student=student)
+    initial = {k: request.GET[k] for k in ("scope", "session", "semester", "previous_gpa")
+               if request.GET.get(k)}
+    form = RecordForm(request.POST or None, student=student, initial=initial)
     if request.method == "POST" and form.is_valid():
         record = form.save(commit=False)
         record.student = student
         record.entered_by = request.user
         record.save()
-        if "predict" in request.POST:
+        what = f"the {record.course_label} record" if record.is_course else "the record"
+        if "predict" in request.POST or "another" in request.POST:
             try:
-                record_service.store_prediction(record, request.user)
-                messages.success(request, "Saved the record and generated a prediction.")
+                prediction = record_service.store_prediction(record, request.user)
+                messages.success(request, f"Saved {what} and generated a prediction"
+                                 + (f": {prediction.percent}%, {prediction.risk_category.lower()} risk."
+                                    if "another" in request.POST else "."))
             except predictor.ModelNotTrained as exc:
-                messages.error(request, f"Saved the record, but no prediction was made. {exc}")
+                messages.error(request, f"Saved {what}, but no prediction was made. {exc}")
         else:
-            messages.success(request, "Saved the record. Request a prediction when you are ready.")
+            messages.success(request, f"Saved {what}. Request a prediction when you are ready.")
+        if "another" in request.POST:
+            query = urlencode({"scope": RecordForm.COURSE, "session": record.session,
+                               "semester": record.semester, "previous_gpa": record.previous_gpa})
+            return redirect(f"{reverse('record_create', args=[student.pk])}?{query}")
         return redirect("record_detail", pk=record.pk)
     return render(request, "core/record_form.html", {
         "form": form, "student": student, "title": "Enter an academic record",
-        "requirement": nigeria.ATTENDANCE_REQUIREMENT,
+        "requirement": nigeria.ATTENDANCE_REQUIREMENT, "course_names": _course_names(student),
     })
 
 
@@ -342,6 +388,7 @@ def record_edit(request, pk):
     return render(request, "core/record_form.html", {
         "form": form, "student": record.student, "record": record,
         "title": "Correct an academic record", "requirement": nigeria.ATTENDANCE_REQUIREMENT,
+        "course_names": _course_names(record.student),
     })
 
 
@@ -410,6 +457,7 @@ def import_records(request):
             form = ImportForm()
     return render(request, "core/import.html", {
         "form": form, "result": result, "columns": record_service.IMPORT_COLUMNS,
+        "optional_columns": record_service.OPTIONAL_COLUMNS,
         "max_rows": record_service.MAX_IMPORT_ROWS,
     })
 
@@ -419,13 +467,17 @@ def import_template(request):
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="earlysignal_import_template.csv"'
     writer = csv.writer(response)
-    writer.writerow(record_service.IMPORT_COLUMNS)
+    writer.writerow(record_service.IMPORT_COLUMNS + record_service.OPTIONAL_COLUMNS)
+    # First row: all courses together. Next two: one row per course.
     writer.writerow(["F/HD/24/3210001", "Adaeze Okonkwo", "Yaba College of Technology",
                      "Polytechnic", "Lagos", "Computer Science", "HND 2", "2025/2026",
-                     "First", "62.5", "88", "3.12"])
+                     "First", "62.5", "88", "3.12", "", "", ""])
+    writer.writerow(["F/HD/24/3210001", "Adaeze Okonkwo", "Yaba College of Technology",
+                     "Polytechnic", "Lagos", "Computer Science", "HND 2", "2025/2026",
+                     "First", "18/30", "92", "3.12", "COM 412", "Compiler Construction", "3"])
     writer.writerow(["UNN/2023/184220", "Ibrahim Danjuma", "University of Nigeria, Nsukka",
                      "University", "Enugu", "Statistics", "300 Level", "2025/2026",
-                     "First", "41", "69", "2.45"])
+                     "First", "41", "69", "2.45", "STA 301", "Probability Theory", "3"])
     return response
 
 
@@ -436,27 +488,36 @@ def _history_queryset(request):
     q = request.GET.get("q", "").strip()
     risk = request.GET.get("risk", "")
     zone = request.GET.get("zone", "")
+    scope = request.GET.get("scope", "")
     if q:
         qs = qs.filter(Q(record__student__full_name__icontains=q)
                        | Q(record__student__student_id__icontains=q)
-                       | Q(record__student__institution__icontains=q))
+                       | Q(record__student__institution__icontains=q)
+                       | Q(record__course_title__icontains=q)
+                       | Q(record__course_code__icontains=q))
+    if scope == "course":
+        qs = qs.exclude(record__course_title="")
+    elif scope == "semester":
+        qs = qs.filter(record__course_title="")
+    else:
+        scope = ""
     if risk in RISK_ORDER:
         qs = qs.filter(risk_category=risk)
     if zone in nigeria.ZONE_NAMES:
         qs = qs.filter(record__student__zone=zone)
-    return qs, q, risk, zone
+    return qs, q, risk, zone, scope
 
 
 @login_required
 def history(request):
-    qs, q, risk, zone = _history_queryset(request)
+    qs, q, risk, zone, scope = _history_queryset(request)
     page = Paginator(qs, 25).get_page(request.GET.get("page"))
     params = request.GET.copy()
     params.pop("page", None)
     return render(request, "core/history.html", {
         "page": page, "q": q, "risk": risk, "zone": zone, "risks": RISK_ORDER,
-        "zone_names": nigeria.ZONE_NAMES, "total": qs.count(),
-        "querystring": params.urlencode(), "filtered": bool(q or risk or zone),
+        "zone_names": nigeria.ZONE_NAMES, "total": qs.count(), "scope": scope,
+        "querystring": params.urlencode(), "filtered": bool(q or risk or zone or scope),
     })
 
 
@@ -473,7 +534,8 @@ def history_export(request):
         return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
     writer.writerow(["date_generated", "student_id", "full_name", "institution", "state", "zone",
-                     "session", "semester", "ca_score", "attendance_rate", "previous_gpa",
+                     "session", "semester", "course_code", "course_title", "course_unit",
+                     "ca_score", "attendance_rate", "previous_gpa",
                      "predicted_outcome", "risk_category", "chance_of_under_performing",
                      "model", "model_version", "requested_by"])
     for p in qs.iterator():
@@ -481,7 +543,8 @@ def history_export(request):
         writer.writerow([
             timezone.localtime(p.date_generated).strftime("%Y-%m-%d %H:%M"), safe(s.student_id),
             safe(s.full_name), safe(s.institution),
-            s.state, s.zone, r.session, r.semester, r.ca_score, r.attendance_rate, r.previous_gpa,
+            s.state, s.zone, r.session, r.semester, safe(r.course_code), safe(r.course_title),
+            r.course_unit or "", r.ca_score, r.attendance_rate, r.previous_gpa,
             p.predicted_outcome, p.risk_category, f"{p.probability:.4f}", p.model_name,
             p.model_version, p.requested_by.username if p.requested_by else "",
         ])

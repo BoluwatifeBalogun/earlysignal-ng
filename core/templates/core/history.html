@@ -6,21 +6,22 @@
   <div class="page-actions"><a class="btn btn-ghost" href="{% url 'history_export' %}{% if querystring %}?{{ querystring }}{% endif %}">{% icon "download" 18 %}Export CSV</a></div>
 </div>
 <div class="card card-flush">
-  <form class="filters" method="get" style="--n:2" role="search">
-    <div class="field"><label for="q">Search</label><div class="search">{% icon "search" 18 %}<input class="input" id="q" type="search" name="q" value="{{ q }}" placeholder="Name, student ID or institution"></div></div>
+  <form class="filters" method="get" style="--n:3" role="search">
+    <div class="field"><label for="q">Search</label><div class="search">{% icon "search" 18 %}<input class="input" id="q" type="search" name="q" value="{{ q }}" placeholder="Name, student ID, institution or course"></div></div>
     <div class="field"><label for="risk">Risk band</label><select class="select" id="risk" name="risk"><option value="">All bands</option>{% for r in risks %}<option value="{{ r }}" {% if r == risk %}selected{% endif %}>{{ r }} risk</option>{% endfor %}</select></div>
+    <div class="field"><label for="scope">Record type</label><select class="select" id="scope" name="scope"><option value="">All records</option><option value="semester" {% if scope == "semester" %}selected{% endif %}>All courses together</option><option value="course" {% if scope == "course" %}selected{% endif %}>One course</option></select></div>
     <div class="field"><label for="zone">Zone</label><select class="select" id="zone" name="zone"><option value="">All zones</option>{% for z in zone_names %}<option {% if z == zone %}selected{% endif %}>{{ z }}</option>{% endfor %}</select></div>
     <div class="filter-actions"><button class="btn" type="submit">Apply</button>{% if filtered %}<a class="btn btn-ghost" href="{% url 'history' %}">Clear</a>{% endif %}</div>
   </form>
   {% if page.object_list %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th scope="col">Student</th><th scope="col">Semester</th><th scope="col" class="right">CA</th><th scope="col" class="right">Attend.</th><th scope="col" class="right">Prev. GPA</th><th scope="col">Risk</th><th scope="col" class="right">Chance</th><th scope="col">Predicted</th></tr></thead>
+      <thead><tr><th scope="col">Student</th><th scope="col">Record</th><th scope="col" class="right">CA</th><th scope="col" class="right">Attend.</th><th scope="col" class="right">Prev. GPA</th><th scope="col">Risk</th><th scope="col" class="right">Chance</th><th scope="col">Predicted</th></tr></thead>
       <tbody>
         {% for p in page.object_list %}
         <tr>
           <td><a class="rowlink" href="{% url 'record_detail' p.record.pk %}">{{ p.record.student.full_name }}</a><span class="cell-sub">{{ p.record.student.institution }}</span></td>
-          <td>{{ p.record.session }}<span class="cell-sub">{{ p.record.get_semester_display }}</span></td>
+          <td>{% if p.record.is_course %}{{ p.record.course_label }}{% else %}All courses{% endif %}<span class="cell-sub">{{ p.record.session }} {{ p.record.get_semester_display|lower }}</span></td>
           <td class="right num">{{ p.record.ca_score|floatformat:"-1" }}%</td>
           <td class="right num">{{ p.record.attendance_rate|floatformat:"-1" }}%</td>
           <td class="right num">{{ p.record.previous_gpa }}</td>

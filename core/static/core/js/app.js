@@ -245,6 +245,24 @@
     syncLevels();
   }
 
+  /* ---------- record form: all courses together, or one course ---------- */
+  const scopeBox = $("[data-scope]");
+  if (scopeBox) {
+    const fields = $("[data-course-fields]");
+    const syncScope = () => {
+      const picked = $("input:checked", scopeBox);
+      const course = !!picked && picked.value === "course";
+      fields.hidden = !course;
+      $$("[data-course-only]").forEach((el) => { el.hidden = !course; });
+      $$("[data-scope-help]", scopeBox).forEach((el) => { el.hidden = el.dataset.scopeHelp !== (course ? "course" : "semester"); });
+    };
+    $$("input", scopeBox).forEach((input) => input.addEventListener("change", () => {
+      syncScope();
+      if (!fields.hidden) { const first = $("input", fields); if (first) first.focus(); }
+    }));
+    syncScope();
+  }
+
   /* ---------- demo credentials on the sign-in page ---------- */
   $$("[data-fill]").forEach((btn) =>
     btn.addEventListener("click", () => {

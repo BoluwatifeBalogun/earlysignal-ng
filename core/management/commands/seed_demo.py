@@ -22,6 +22,23 @@ LAST = ["Okonkwo", "Eze", "Nwosu", "Obi", "Chukwu", "Adeyemi", "Ogunleye", "Balo
 SESSIONS = [("2024/2025", "Second"), ("2025/2026", "First")]
 
 
+GENERAL_COURSES = [
+    ("GNS 301", "Use of English", 2),
+    ("EED 323", "Entrepreneurship Development", 2),
+    ("STA 311", "Statistics", 3),
+    ("GNS 311", "Research Methods", 2),
+]
+COURSES = {
+    "Computer Science": [
+        ("COM 412", "Compiler Construction", 3),
+        ("COM 413", "Database Design", 3),
+        ("COM 415", "Computer Networks", 3),
+        ("SWD 423", "Software Testing and Quality Assurance", 3),
+        ("EED 413", "Entrepreneurship Development", 2),
+    ],
+}
+
+
 class Command(BaseCommand):
     help = "Create demo accounts and a synthetic cohort spread across Nigeria."
 
@@ -98,7 +115,35 @@ class Command(BaseCommand):
             for p in Prediction.objects.select_related("record"):
                 Prediction.objects.filter(pk=p.pk).update(
                     date_generated=p.record.created_at + timedelta(hours=2))
+        # One-course records: every sixth student gets this semester's courses
+        # entered one by one, each with its own CA and attendance.
+        course_records = []
+        session, semester = SESSIONS[-1]
+        latest = {r.student_id: r for r in saved}
+        for s in students[::6]:
+            base = latest[s.pk]
+            catalogue = COURSES.get(s.department, GENERAL_COURSES)
+            for code, title, unit in catalogue:
+                swing = rng.normal(0, 11)  # a student is not equally strong in every course
+                att = float(np.clip(round(float(base.attendance_rate) + rng.normal(0, 9)), 20, 100))
+                ca = float(np.clip(round(float(base.ca_score) + swing, 1), 5, 100))
+                course_records.append(AcademicRecord(
+                    student=s, session=session, semester=semester, course_code=code,
+                    course_title=title, course_unit=unit, ca_score=ca, attendance_rate=att,
+                    previous_gpa=base.previous_gpa, previous_result=base.previous_result,
+                    entered_by=lecturer))
+        AcademicRecord.objects.bulk_create(course_records)
+        course_saved = list(AcademicRecord.objects.exclude(course_title="").order_by("id"))
+        when = now - timedelta(days=2)
+        AcademicRecord.objects.filter(pk__in=[r.pk for r in course_saved]).update(created_at=when)
+        if predictor.model_ready():
+            record_service.store_predictions_bulk(course_saved, lecturer)
+            Prediction.objects.filter(record__in=course_saved).update(
+                date_generated=when + timedelta(hours=2))
+        saved += course_saved
+
         self.stdout.write(self.style.SUCCESS(
-            f"Seeded {len(students)} students, {len(saved)} records, "
+            f"Seeded {len(students)} students, {len(saved)} records "
+            f"({len(course_saved)} of them for single courses), "
             f"{Prediction.objects.count()} predictions."))
         self.stdout.write("Accounts: admin / Admin@2026 and lecturer / Lecturer@2026")

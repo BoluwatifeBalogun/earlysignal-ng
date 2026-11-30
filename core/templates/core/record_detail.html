@@ -1,9 +1,9 @@
 {% extends "core/base_app.html" %}{% load ui %}
-{% block title %}{{ student.full_name }}, {{ record.session }} | EarlySignal NG{% endblock %}
+{% block title %}{{ student.full_name }}, {{ record.session }}{% if record.is_course %} {{ record.course_label }}{% endif %} | EarlySignal NG{% endblock %}
 {% block content %}
-<nav class="crumbs" aria-label="Breadcrumb"><a href="{% url 'student_list' %}">Students</a>{% icon "chevron" 14 %}<a href="{% url 'student_detail' student.pk %}">{{ student.full_name }}</a>{% icon "chevron" 14 %}<span>{{ record.session }} {{ record.get_semester_display|lower }}</span></nav>
+<nav class="crumbs" aria-label="Breadcrumb"><a href="{% url 'student_list' %}">Students</a>{% icon "chevron" 14 %}<a href="{% url 'student_detail' student.pk %}">{{ student.full_name }}</a>{% icon "chevron" 14 %}<span>{{ record.session }} {{ record.get_semester_display|lower }}{% if record.is_course %}, {{ record.course_label }}{% endif %}</span></nav>
 <div class="page-head">
-  <div><h1>{{ student.full_name }}</h1><p>{{ record.session }} {{ record.get_semester_display|lower }}. {{ student.level }}, {{ student.department }}, {{ student.institution }}.</p></div>
+  <div><h1>{{ student.full_name }}</h1>{% if record.is_course %}<p class="course-line"><span class="pill pill-solid">{% icon "file" 14 %}One course</span> <strong>{{ record.course_label }}</strong>{% if record.course_unit %} <span class="muted">({{ record.course_unit }} unit{{ record.course_unit|pluralize }})</span>{% endif %}</p>{% endif %}<p>{{ record.session }} {{ record.get_semester_display|lower }}{% if not record.is_course %}, all courses together{% endif %}. {{ student.level }}, {{ student.department }}, {{ student.institution }}.</p></div>
   <div class="page-actions no-print">
     {% if prediction %}<button class="btn btn-ghost" type="button" onclick="window.print()">{% icon "download" 18 %}Print</button>{% endif %}
     {% if user.is_administrator %}
@@ -28,12 +28,13 @@
         <div class="signal-text">
           {% risk_badge prediction.risk_category "lg" %}
           <h2 id="h-signal">{{ prediction.predicted_outcome }}</h2>
-          <p>{% if prediction.risk_category == "High" %}More likely than not to end the semester below a pass average. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student, though still more likely to pass than not. A check-in is worth the time.{% else %}The indicators look like records that ended the semester above a pass average.{% endif %}</p>
+          <p>{% if record.is_course %}{% if prediction.risk_category == "High" %}More likely than not to under-perform in this course. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student in this course, though still more likely to pass it than not. A check-in is worth the time.{% else %}The figures for this course look like records that ended above a pass mark.{% endif %}{% elif prediction.risk_category == "High" %}More likely than not to end the semester below a pass average. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student, though still more likely to pass than not. A check-in is worth the time.{% else %}The indicators look like records that ended the semester above a pass average.{% endif %}</p>
           {% if evidence %}<p class="help" style="margin-top:8px">When the model was tested, {{ evidence.pct }}% of the {{ evidence.n }} students it placed in this band went on to under-perform.</p>{% endif %}
         </div>
       </div>
     </section>
 
+    {% if record.is_course and prediction %}<div class="banner banner-info" style="margin:0">{% icon "info" %}<span>This is a one-course estimate. The model learned from whole-semester records and is reading this course's CA and attendance through the same lens, so use it to decide where to look first.</span></div>{% endif %}
     {% for note in cautions %}<div class="banner banner-warn" style="margin:0">{% icon "alert" %}<span>{{ note }}</span></div>{% endfor %}
     <section class="card" aria-labelledby="h-why">
       <div class="card-head"><h2 id="h-why">Why the model says this</h2><p>Starting point: {{ baseline_pct }}%. This record: {{ prediction.percent }}%.</p></div>
@@ -76,8 +77,8 @@
     <section class="card" aria-labelledby="h-ind">
       <div class="card-head"><h2 id="h-ind">Recorded indicators</h2></div>
       <dl class="facts">
-        <div><dt>CA score</dt><dd class="big">{{ record.ca_score|floatformat:"-1" }}%</dd></div>
-        <div><dt>Attendance</dt><dd class="big">{{ record.attendance_rate|floatformat:"-1" }}%{% if record.attendance_rate < requirement %}<span class="flag-low">Below {{ requirement }}%</span>{% endif %}</dd></div>
+        <div><dt>{% if record.is_course %}CA in this course{% else %}CA score{% endif %}</dt><dd class="big">{{ record.ca_score|floatformat:"-1" }}%</dd></div>
+        <div><dt>{% if record.is_course %}Attendance in this course{% else %}Attendance{% endif %}</dt><dd class="big">{{ record.attendance_rate|floatformat:"-1" }}%{% if record.attendance_rate < requirement %}<span class="flag-low">Below {{ requirement }}%</span>{% endif %}</dd></div>
         <div><dt>Previous GPA</dt><dd class="big">{{ record.previous_gpa }}<small class="muted" style="font-size:.9rem;font-family:var(--font-text)"> / {{ student.gpa_scale|floatformat:2 }}</small></dd></div>
       </dl>
     </section>

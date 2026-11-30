@@ -42,7 +42,7 @@ If the model fails to load after installing different library versions, rebuild 
 | `python manage.py train_model` | Clean the dataset, train Random Forest and Logistic Regression, evaluate, deploy the better one |
 | `python manage.py train_model --data path/to/file.csv` | Train on your own labelled records |
 | `python manage.py seed_demo` | Add the demo accounts and 280 demo students |
-| `python manage.py test` | Run the 52 unit and integration tests |
+| `python manage.py test` | Run the 61 unit and integration tests |
 
 ## What is inside
 
@@ -67,6 +67,22 @@ docs/                   PLAN.md (algorithm, flow, work plan, traceability to the
                         AUDIT.md (audit of the build against the write-up, with a field scenario)
                         UAT_QUESTIONNAIRE.md (user acceptance testing form)
 ```
+
+## Whole semester or one course
+
+A record can describe all of a student's courses together, or one course the student is
+taking that semester. For one course the lecturer enters the course name (code and credit
+units are optional), the CA and attendance in that course, and the previous GPA. "Save,
+predict and add another course" keeps the session, semester and GPA so a student's
+courses can be entered one after another. The student page then ranks the courses by risk.
+
+The CSV import takes the same thing: add the optional columns `course_code`,
+`course_title`, `course_unit` and give each course its own row.
+
+The model was trained on whole-semester records. A one-course result runs that course's
+CA and attendance through the same model, so it is a guide to which course needs
+attention first, and the result page says so. To validate it properly, collect past
+records with a per-course outcome and retrain.
 
 ## The model in brief
 

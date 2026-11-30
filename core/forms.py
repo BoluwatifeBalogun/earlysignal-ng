@@ -69,25 +69,48 @@ class StudentForm(StyledMixin, forms.ModelForm):
 
 
 class RecordForm(StyledMixin, forms.ModelForm):
+    SEMESTER, COURSE = "semester", "course"
+    scope = forms.ChoiceField(
+        label="What is this record about?",
+        choices=[(SEMESTER, "All courses together"), (COURSE, "One course")],
+        widget=forms.RadioSelect, initial=SEMESTER, required=False,
+    )
+
     class Meta:
         model = AcademicRecord
-        fields = ["session", "semester", "ca_score", "attendance_rate", "previous_gpa"]
+        fields = ["session", "semester", "course_title", "course_code", "course_unit",
+                  "ca_score", "attendance_rate", "previous_gpa"]
 
     def __init__(self, *args, student=None, **kwargs):
         super().__init__(*args, **kwargs)
         if student is not None:
             self.instance.student = student
+        if self.instance.pk and self.instance.is_course:
+            self.initial["scope"] = self.COURSE
         scale = self.instance.student.gpa_scale
         self.fields["previous_gpa"].label = f"Previous GPA (out of {scale:.2f})"
         self.fields["previous_gpa"].widget.attrs.update(
             min="0", max=f"{scale:.2f}", step="0.01", inputmode="decimal")
         for name in ("ca_score", "attendance_rate"):
             self.fields[name].widget.attrs.update(min="0", max="100", step="0.01", inputmode="decimal")
+        self.fields["course_unit"].widget.attrs.update(min="1", max="12", inputmode="numeric")
+        self.fields["course_title"].widget.attrs["list"] = "course-list"
         self.fields["session"].widget.attrs["placeholder"] = "2025/2026"
         self._style()
 
     def clean_session(self):
         return validate_session(self.cleaned_data["session"])
+
+    def clean(self):
+        data = super().clean()
+        scope = data.get("scope") or (
+            self.COURSE if (data.get("course_title") or "").strip() else self.SEMESTER)
+        if scope == self.COURSE:
+            if not (data.get("course_title") or "").strip():
+                self.add_error("course_title", "Enter the name of the course.")
+        else:  # a whole-semester record carries no course details
+            data["course_title"], data["course_code"], data["course_unit"] = "", "", None
+        return data
 
 
 class ImportForm(StyledMixin, forms.Form):
