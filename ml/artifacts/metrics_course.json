@@ -1,0 +1,474 @@
+{
+  "kind": "course",
+  "kind_label": "One course",
+  "version": "course-20261203-1307",
+  "trained_at": "2026-12-03T13:07:50.110863+00:00",
+  "sklearn_version": "1.8.0",
+  "seed": 42,
+  "data_file": "course_records.csv",
+  "features": [
+    "ca_score",
+    "attendance_rate",
+    "previous_result"
+  ],
+  "inputs": "CA and attendance in that course, and the previous GPA",
+  "target_definition": "Under-perform when the final score in the course is below 45%",
+  "data": {
+    "rows_raw": 48960,
+    "duplicates_removed": 960,
+    "missing_removed": 1590,
+    "out_of_range_removed": 0,
+    "unknown_label_removed": 0,
+    "rows_used": 46410,
+    "under_perform": 9818,
+    "pass": 36592,
+    "under_perform_share": 0.2115,
+    "label_source": "computed from final_score",
+    "train_rows": 32475,
+    "test_rows": 9285,
+    "validation_rows": 4650,
+    "split": "70% training, 20% testing, 10% validation, by student, stratified",
+    "split_shares": {
+      "train": 0.6997,
+      "test": 0.2001,
+      "validation": 0.1002
+    },
+    "under_share": {
+      "train": 0.2111,
+      "test": 0.2142,
+      "validation": 0.2095
+    }
+  },
+  "models": {
+    "Random Forest": {
+      "threshold": 0.31,
+      "calibration": {
+        "method": "Platt scaling, fitted on the validation set",
+        "a": 1.2739860502345848,
+        "b": -1.3818488728101583
+      },
+      "validation": {
+        "accuracy": 0.8596,
+        "precision": 0.6392,
+        "recall": 0.7567,
+        "specificity": 0.8868,
+        "f1": 0.693,
+        "roc_auc": 0.9166,
+        "pr_auc": 0.7618,
+        "brier": 0.091
+      },
+      "test": {
+        "accuracy": 0.8646,
+        "precision": 0.6584,
+        "recall": 0.7647,
+        "specificity": 0.8919,
+        "f1": 0.7076,
+        "roc_auc": 0.921,
+        "pr_auc": 0.7799,
+        "brier": 0.0891
+      },
+      "train": {
+        "accuracy": 0.8582,
+        "precision": 0.6386,
+        "recall": 0.7567,
+        "specificity": 0.8854,
+        "f1": 0.6926,
+        "roc_auc": 0.917,
+        "pr_auc": 0.7653,
+        "brier": 0.0905
+      },
+      "params": {
+        "n_estimators": 300,
+        "max_depth": 4,
+        "min_samples_leaf": 50,
+        "max_features": 2
+      },
+      "confusion": {
+        "tn": 6507,
+        "fp": 789,
+        "fn": 468,
+        "tp": 1521
+      },
+      "timing": {
+        "fit_seconds": 1.933,
+        "predict_ms": 10.74
+      },
+      "cv": {
+        "accuracy": {
+          "mean": 0.8269,
+          "std": 0.0034,
+          "folds": [
+            0.8292,
+            0.8231,
+            0.8233,
+            0.8266,
+            0.832
+          ]
+        },
+        "f1": {
+          "mean": 0.6735,
+          "std": 0.0059,
+          "folds": [
+            0.6771,
+            0.6645,
+            0.6703,
+            0.6738,
+            0.6818
+          ]
+        },
+        "roc_auc": {
+          "mean": 0.9161,
+          "std": 0.0035,
+          "folds": [
+            0.9182,
+            0.9113,
+            0.9163,
+            0.9132,
+            0.9212
+          ]
+        },
+        "average_precision": {
+          "mean": 0.7624,
+          "std": 0.0109,
+          "folds": [
+            0.7687,
+            0.7506,
+            0.7688,
+            0.7483,
+            0.7756
+          ]
+        }
+      }
+    },
+    "Logistic Regression": {
+      "threshold": 0.32,
+      "calibration": {
+        "method": "Platt scaling, fitted on the validation set",
+        "a": 1.0436558922567944,
+        "b": -1.3386214716690348
+      },
+      "validation": {
+        "accuracy": 0.8682,
+        "precision": 0.6613,
+        "recall": 0.7598,
+        "specificity": 0.8969,
+        "f1": 0.7071,
+        "roc_auc": 0.926,
+        "pr_auc": 0.7855,
+        "brier": 0.0865
+      },
+      "test": {
+        "accuracy": 0.8736,
+        "precision": 0.6815,
+        "recall": 0.7692,
+        "specificity": 0.902,
+        "f1": 0.7227,
+        "roc_auc": 0.9308,
+        "pr_auc": 0.8067,
+        "brier": 0.0832
+      },
+      "train": {
+        "accuracy": 0.8657,
+        "precision": 0.6558,
+        "recall": 0.7662,
+        "specificity": 0.8924,
+        "f1": 0.7067,
+        "roc_auc": 0.925,
+        "pr_auc": 0.7862,
+        "brier": 0.0861
+      },
+      "params": {
+        "C": 0.01
+      },
+      "confusion": {
+        "tn": 6581,
+        "fp": 715,
+        "fn": 459,
+        "tp": 1530
+      },
+      "timing": {
+        "fit_seconds": 0.021,
+        "predict_ms": 0.14
+      },
+      "cv": {
+        "accuracy": {
+          "mean": 0.8374,
+          "std": 0.0046,
+          "folds": [
+            0.8442,
+            0.8337,
+            0.8317,
+            0.8365,
+            0.8411
+          ]
+        },
+        "f1": {
+          "mean": 0.6894,
+          "std": 0.0068,
+          "folds": [
+            0.6995,
+            0.6827,
+            0.6824,
+            0.6873,
+            0.695
+          ]
+        },
+        "roc_auc": {
+          "mean": 0.925,
+          "std": 0.0032,
+          "folds": [
+            0.927,
+            0.9211,
+            0.9234,
+            0.9234,
+            0.9301
+          ]
+        },
+        "average_precision": {
+          "mean": 0.7862,
+          "std": 0.0086,
+          "folds": [
+            0.7896,
+            0.7747,
+            0.7903,
+            0.7781,
+            0.7982
+          ]
+        }
+      }
+    }
+  },
+  "selected": "Logistic Regression",
+  "selection_reason": "Logistic Regression had the higher F1 on the validation set (0.707 against 0.693).",
+  "threshold": 0.32,
+  "baseline": {
+    "accuracy": 0.7858,
+    "f1": 0.0,
+    "pr_auc": 0.2142
+  },
+  "comparison": {
+    "rf_only_correct": 207,
+    "lr_only_correct": 290,
+    "p_value": 0.0002,
+    "significant": true
+  },
+  "tuning": {
+    "Random Forest": {
+      "combinations": 24,
+      "chosen_params": {
+        "max_depth": 4,
+        "max_features": 2,
+        "min_samples_leaf": 50
+      },
+      "chosen_cv_score": 0.7631,
+      "best_cv_score": 0.7649,
+      "worst_cv_score": 0.7582,
+      "scoring": "PR AUC, 3-fold on the training set"
+    },
+    "Logistic Regression": {
+      "combinations": 5,
+      "chosen_params": {
+        "C": 0.01
+      },
+      "chosen_cv_score": 0.7856,
+      "best_cv_score": 0.7861,
+      "worst_cv_score": 0.7856,
+      "scoring": "PR AUC, 3-fold on the training set"
+    }
+  },
+  "learning_curve": [
+    {
+      "rows": 250,
+      "train": 0.7764,
+      "cv": 0.7715,
+      "cv_std": 0.0064
+    },
+    {
+      "rows": 500,
+      "train": 0.7792,
+      "cv": 0.7758,
+      "cv_std": 0.0069
+    },
+    {
+      "rows": 1000,
+      "train": 0.7829,
+      "cv": 0.7786,
+      "cv_std": 0.006
+    },
+    {
+      "rows": 2000,
+      "train": 0.7822,
+      "cv": 0.7813,
+      "cv_std": 0.0062
+    },
+    {
+      "rows": 4000,
+      "train": 0.7918,
+      "cv": 0.7834,
+      "cv_std": 0.0077
+    },
+    {
+      "rows": 8000,
+      "train": 0.7918,
+      "cv": 0.7849,
+      "cv_std": 0.0082
+    },
+    {
+      "rows": 12000,
+      "train": 0.7914,
+      "cv": 0.7855,
+      "cv_std": 0.0083
+    },
+    {
+      "rows": 16000,
+      "train": 0.7895,
+      "cv": 0.7859,
+      "cv_std": 0.0085
+    },
+    {
+      "rows": 25200,
+      "train": 0.7864,
+      "cv": 0.7861,
+      "cv_std": 0.0086
+    }
+  ],
+  "calibration": {
+    "method": "Platt scaling, fitted on the validation set",
+    "a": 1.0436558922567944,
+    "b": -1.3386214716690348,
+    "brier_raw": 0.1088,
+    "brier_calibrated": 0.0832,
+    "flag_from": 0.32,
+    "high_from": 0.5,
+    "reliability": [
+      {
+        "range": "0 to 5%",
+        "n": 4422,
+        "predicted": 0.0134,
+        "observed": 0.0106
+      },
+      {
+        "range": "5 to 20%",
+        "n": 1913,
+        "predicted": 0.1087,
+        "observed": 0.1166
+      },
+      {
+        "range": "20 to 35%",
+        "n": 842,
+        "predicted": 0.2686,
+        "observed": 0.2791
+      },
+      {
+        "range": "35 to 50%",
+        "n": 533,
+        "predicted": 0.4261,
+        "observed": 0.4803
+      },
+      {
+        "range": "50 to 70%",
+        "n": 543,
+        "predicted": 0.598,
+        "observed": 0.6114
+      },
+      {
+        "range": "70 to 90%",
+        "n": 578,
+        "predicted": 0.8035,
+        "observed": 0.7889
+      },
+      {
+        "range": "90 to 100%",
+        "n": 454,
+        "predicted": 0.9556,
+        "observed": 0.9692
+      }
+    ],
+    "bands": [
+      {
+        "band": "Low",
+        "n": 7040,
+        "share": 0.7582,
+        "observed": 0.0652
+      },
+      {
+        "band": "Medium",
+        "n": 670,
+        "share": 0.0722,
+        "observed": 0.4507
+      },
+      {
+        "band": "High",
+        "n": 1575,
+        "share": 0.1696,
+        "observed": 0.7797
+      }
+    ]
+  },
+  "feature_ranges": {
+    "ca_score": [
+      0.0,
+      100.0
+    ],
+    "attendance_rate": [
+      15.0,
+      100.0
+    ],
+    "previous_result": [
+      0.0,
+      100.0
+    ]
+  },
+  "importance": [
+    {
+      "feature": "ca_score",
+      "label": "Continuous assessment",
+      "share": 0.7596,
+      "drop": 0.4219
+    },
+    {
+      "feature": "attendance_rate",
+      "label": "Attendance",
+      "share": 0.1034,
+      "drop": 0.0574
+    },
+    {
+      "feature": "previous_result",
+      "label": "Previous result",
+      "share": 0.137,
+      "drop": 0.0761
+    }
+  ],
+  "hypothesis": {
+    "indicators": [
+      {
+        "feature": "ca_score",
+        "label": "Continuous assessment",
+        "r": -0.5744,
+        "p_value": 0.0,
+        "significant": true
+      },
+      {
+        "feature": "attendance_rate",
+        "label": "Attendance",
+        "r": -0.3501,
+        "p_value": 0.0,
+        "significant": true
+      },
+      {
+        "feature": "previous_result",
+        "label": "Previous result",
+        "r": -0.528,
+        "p_value": 0.0,
+        "significant": true
+      }
+    ],
+    "permutation": {
+      "score": 0.83,
+      "shuffled_mean": 0.5007,
+      "p_value": 0.0099,
+      "n_permutations": 100
+    },
+    "reject_null": true
+  }
+}

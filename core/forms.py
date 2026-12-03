@@ -128,13 +128,23 @@ class ImportForm(StyledMixin, forms.Form):
 
 
 class TrainingUploadForm(StyledMixin, forms.Form):
+    kind = forms.ChoiceField(
+        label="Model to retrain",
+        choices=[("semester", "All courses together (final GPA)"),
+                 ("course", "One course (final course score)")],
+    )
     file = forms.FileField(
-        label="Labelled records (CSV)", required=False,
-        help_text="Columns: ca_score, attendance_rate, previous_result (or previous_gpa and "
-                  "gpa_scale), outcome (Pass or Under-perform). Leave empty to retrain on the "
-                  "current dataset.",
+        label="Records with actual outcomes (CSV)", required=False,
+        help_text="Columns: ca_score, attendance_rate, previous_gpa and gpa_scale (or "
+                  "previous_result as a percentage), plus the actual outcome: final_gpa for all "
+                  "courses, final_score for one course. Add ref_code so one student's records "
+                  "stay on the same side of the split. Leave empty to retrain on the current data.",
         widget=forms.ClearableFileInput(attrs={"accept": ".csv,text/csv"}),
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

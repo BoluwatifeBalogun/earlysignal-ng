@@ -39,10 +39,10 @@ If the model fails to load after installing different library versions, rebuild 
 | Command | What it does |
 |---|---|
 | `python manage.py bootstrap` | Migrate, train the model if none exists, seed demo data |
-| `python manage.py train_model` | Clean the dataset, tune and train Random Forest and Logistic Regression, evaluate, deploy the better one (2 to 3 minutes) |
-| `python manage.py train_model --data path/to/file.csv` | Train on your own labelled records |
+| `python manage.py train_model` | For both tasks: clean, split 70/20/10, tune and train Random Forest and Logistic Regression, choose on validation, report on test (about 2 minutes) |
+| `python manage.py train_model --kind course --data file.csv` | Train one task on your own records with actual outcomes |
 | `python manage.py seed_demo` | Add the demo accounts and 280 demo students |
-| `python manage.py test` | Run the 61 unit and integration tests |
+| `python manage.py test` | Run the 76 unit and integration tests |
 
 ## What is inside
 
@@ -57,74 +57,86 @@ core/                   The web application (presentation and application tiers)
   templates/, static/   Green and white interface, self-hosted fonts, no CDN needed
   tests/                Unit and integration tests
 ml/                     The machine learning tier
-  dataset.py            Synthetic Nigeria-wide dataset generator
-  pipeline.py           Cleaning, split, training, cross-validation, hypothesis test
+  dataset.py            Synthetic Nigeria-wide generator (course by course)
+  pipeline.py           Cleaning, 70/20/10 split, tuning, validation, testing, hypothesis test
   explain.py            Per-prediction contribution of each indicator
-  artifacts/            model.joblib and metrics.json
-  data/                 nigeria_student_records.csv
+  artifacts/            model_semester.joblib, model_course.joblib and their metrics JSON
+  data/                 semester_records.csv and course_records.csv
 notebooks/              01_eda.ipynb, the sprint 1 cleaning and exploratory analysis (already run)
 docs/                   PLAN.md (algorithm, flow, work plan, traceability to the write-up)
                         AUDIT.md (audit of the build against the write-up, with a field scenario)
                         UAT_QUESTIONNAIRE.md (user acceptance testing form)
 ```
 
-## Whole semester or one course
+## Two predictions, two models
 
-A record can describe all of a student's courses together, or one course the student is
-taking that semester. For one course the lecturer enters the course name (code and credit
-units are optional), the CA and attendance in that course, and the previous GPA. "Save,
-predict and add another course" keeps the session, semester and GPA so a student's
-courses can be entered one after another. The student page then ranks the courses by risk.
+| | All courses together | One course |
+|---|---|---|
+| Under-perform means | final semester GPA of 1.50 or below | final score in the course below 45% |
+| Inputs | CA and attendance averaged over all courses, previous GPA | CA and attendance in that course, previous GPA |
+| Training file | `ml/data/semester_records.csv` | `ml/data/course_records.csv` |
+| Outcome column | `final_gpa` | `final_score` |
 
-The CSV import takes the same thing: add the optional columns `course_code`,
-`course_title`, `course_unit` and give each course its own row.
+On the record form the lecturer chooses "All courses together" or "One course". For one
+course they enter the course name (code and credit units are optional). "Save, predict
+and add another course" keeps the session, semester and GPA so a student's courses can
+be entered one after another, and the student page ranks the courses by risk. The CSV
+import takes the optional columns `course_code`, `course_title`, `course_unit`, one row
+per course.
 
-The model was trained on whole-semester records. A one-course result runs that course's
-CA and attendance through the same model, so it is a guide to which course needs
-attention first, and the result page says so. To validate it properly, collect past
-records with a per-course outcome and retrain.
+Attendance below 75% is shown as a separate attendance warning. It is not part of either
+label and does not by itself make a student "at risk".
 
 ## The model in brief
 
 - Inputs: CA score (%), attendance (%), previous GPA as a percentage of its scale
   (4.00 for polytechnics, 5.00 for universities and colleges of education).
-- Target: under-perform (semester average below 50) or pass.
-- Random Forest is compared with a Logistic Regression baseline on an 80/20 stratified
-  split and 5-fold cross-validation. The one with the higher cross-validated F1 is
-  deployed. On a near tie (within 0.005) the simpler Logistic Regression is kept.
-- The model's score is calibrated (Platt scaling) so the chance shown matches how often
-  students with that score really under-performed in testing.
-- Risk bands: low means not flagged (chance under about 26%). Medium means flagged as
-  at risk but still more likely to pass than not (26% to 50%). High means more likely
-  than not to under-perform (50% or more). In testing, 5%, 41% and 83% of the students
-  in those bands went on to under-perform.
+- Each record is labelled from its actual outcome, as in the table above.
+- The cleaned records are divided **70% training, 20% testing, 10% validation**, by
+  student and stratified.
+- Random Forest and Logistic Regression are tuned by grid search with cross-validation
+  inside the training set (24 and 5 settings), then fitted on the training set.
+- The validation set calibrates each model's score (Platt scaling), sets the flag
+  threshold (the chance, between 10% and 50%, with the best F1) and decides which model
+  is deployed. On a near tie (within 0.005) the simpler Logistic Regression is kept.
+- The test set is used once, for the final figures.
+- Risk bands: low is below the flag threshold, medium is flagged but under a 50% chance,
+  high is a 50% chance or more. The chance is shown to one decimal place.
+- The Random Forest is constrained so that risk can never rise when CA, attendance or
+  the previous result improves.
 
-- Both models are tuned by grid search (40 Random Forest settings, 5 Logistic Regression
-  settings), each scored by 5-fold cross-validation on the training set only.
+Results on the test sets (Logistic Regression was deployed for both tasks):
 
-Current results on 4,651 held-out records (23,254 used: 18,603 train, 4,651 test):
+| Task | Model | Accuracy | Precision | Recall | Specificity | F1 | ROC AUC | PR AUC | Brier |
+|---|---|---|---|---|---|---|---|---|---|
+| All courses (4,650 test records) | Logistic Regression, deployed | 94.4% | 79.3% | 85.8% | 96.0% | 82.4% | 98.4% | 92.6% | 0.036 |
+| | Random Forest | 94.4% | 80.4% | 83.8% | 96.3% | 82.0% | 97.9% | 90.2% | 0.041 |
+| One course (9,285 test records) | Logistic Regression, deployed | 87.4% | 68.2% | 76.9% | 90.2% | 72.3% | 93.1% | 80.7% | 0.083 |
+| | Random Forest | 86.5% | 65.8% | 76.5% | 89.2% | 70.8% | 92.1% | 78.0% | 0.089 |
 
-| Model | Accuracy | Precision | Recall | F1 | ROC AUC |
-|---|---|---|---|---|---|
-| Random Forest (deployed) | 88.4% | 73.4% | 88.2% | 80.2% | 96.0% |
-| Logistic Regression | 87.9% | 72.1% | 88.3% | 79.4% | 95.8% |
+Predicting "pass" for everyone would score 84.8% (all courses) and 78.6% (one course).
+Flag thresholds chosen on validation: 37% and 32%.
 
-Predicting "pass" for everyone would score 73.5%.
-
-Training accuracy is 88.9% against 88.4% on unseen records, so the model is neither
-memorising nor under-learning. The learning curve is flat from about 2,000 rows: more
-rows do not raise accuracy. On data generated this way the best any model could score is
-about 90.7%, because part of each student's result is random by design.
+The write-up proposes Random Forest and names Logistic Regression as the baseline. On
+this data the baseline did slightly better on the validation set for both tasks, so it is
+the one deployed. Random Forest is still trained and reported every time. To deploy
+Random Forest whenever the two are close, raise `TIE_MARGIN` or change the tie rule in
+`ml/pipeline.py`. See the note in docs/PLAN.md section 8.
 
 ## The data is synthetic
 
-No real student records were available, so `ml/dataset.py` generates 24,000 records
-shaped by Nigerian assessment rules (the 75% attendance requirement, NBTE and NUC GPA
-scales), plus deliberate duplicates and gaps so the cleaning step has work to do. The
-figures above describe how well the method works on that data. They are not evidence
+No real student records were available, so `ml/dataset.py` simulates 24,000 students
+course by course: seven courses each, with their own attendance, CA and examination; a
+final score of 30% CA plus 70% examination; grade points on the NBTE 4.00 or the 5.00
+scale; and a unit-weighted semester GPA. It writes 24,480 semester rows and 48,960 course
+rows (two courses per student), including deliberate duplicates and gaps so the cleaning
+step has work to do.
+
+The figures above describe how well the method works on that data. They are not evidence
 about real students. To use real data, export anonymised records with the columns
-`ca_score, attendance_rate, previous_gpa, gpa_scale, outcome` (or `previous_result` as a
-percentage) and retrain from the Model performance page or the command line.
+`ref_code, ca_score, attendance_rate, previous_gpa, gpa_scale` plus `final_gpa` (all
+courses) or `final_score` (one course), then retrain from the Model performance page or
+with `python manage.py train_model --kind semester --data yourfile.csv`.
 
 ## Hosting
 
@@ -156,5 +168,5 @@ each deploy, so point `DATABASES` at PostgreSQL for anything that has to last. W
 - Three indicators cannot capture everything that affects a student (health, finance,
   family). The write-up scopes the system to these three on purpose.
 - The explanation shows what moved the model's estimate. It does not prove cause.
-- The gap between Random Forest and Logistic Regression is not statistically
-  significant on this data (McNemar p = 0.08). See docs/AUDIT.md before the defence.
+- Logistic Regression, the baseline, was deployed for both tasks because it scored
+  slightly higher on validation. Be ready to explain that in the defence.

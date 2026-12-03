@@ -2,29 +2,47 @@
 {% block title %}Model performance | EarlySignal NG{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Model performance</h1><p>How the deployed model was trained, tested and chosen. Every figure on this page comes from records the model did not see during training.</p></div>
+  <div><h1>Model performance</h1><p>How each deployed model was trained, validated and tested. The final figures come from test records that played no part in training, tuning or choosing the model.</p></div>
 </div>
+<nav class="segmented kind-switch" aria-label="Which model">
+  {% for k in kinds %}<a href="?kind={{ k.key }}" {% if k.key == kind %}aria-current="page" class="is-on"{% endif %}><span>{{ k.label }}</span></a>{% endfor %}
+</nav>
+<p class="muted" style="margin:10px 0 20px"><strong>What this model predicts:</strong> {{ definition.target }}. <strong>Inputs:</strong> {{ definition.inputs }}.</p>
 {% if not metrics %}
-<div class="card empty"><span class="empty-art">{% icon "chart" 26 %}</span><h3>No model has been trained yet</h3><p>Run <code>python manage.py train_model</code> on the server{% if user.is_administrator %}, or use the retrain form below{% endif %}.</p></div>
+<div class="card empty"><span class="empty-art">{% icon "chart" 26 %}</span><h3>This model has not been trained yet</h3><p>Run <code>python manage.py train_model</code> on the server{% if user.is_administrator %}, or use the retrain form below{% endif %}.</p></div>
 {% else %}
 <div class="stack enter">
   <section class="verdict" aria-label="Deployed model">
     {% icon "shield" 22 %}
     <div><strong>{{ metrics.selected }} is deployed</strong> <span class="pill" style="margin-left:6px">version {{ metrics.version }}</span>
-    <p>{{ metrics.selection_reason }} Guessing "pass" for everyone would score {{ metrics.baseline_pct }}% accuracy and catch no one.</p>
-    {% if metrics.comparison %}<p style="margin-top:6px">{% if metrics.comparison.significant %}The gap between the two models is statistically significant{% else %}The gap between the two models is small and not statistically significant{% endif %}: on the test records Random Forest alone was right {{ metrics.comparison.rf_only_correct }} times and Logistic Regression alone {{ metrics.comparison.lr_only_correct }} times (McNemar exact test, p = {{ metrics.comparison.p_value }}).</p>{% endif %}</div>
+    <p>{{ metrics.selection_reason }} A student is flagged from a {{ metrics.threshold_pct }}% chance, the threshold that gave the best F1 on the validation set. Guessing "pass" for everyone would score {{ metrics.baseline_pct }}% accuracy and catch no one.</p>
+    {% if metrics.comparison %}<p style="margin-top:6px">{% if metrics.comparison.significant %}On the test set the gap between the two models is statistically significant{% else %}On the test set the gap between the two models is not statistically significant{% endif %}: Random Forest alone was right {{ metrics.comparison.rf_only_correct }} times and Logistic Regression alone {{ metrics.comparison.lr_only_correct }} times (McNemar exact test, p = {{ metrics.comparison.p_value }}).</p>{% endif %}</div>
+  </section>
+
+  <section class="card" aria-labelledby="h-split">
+    <div class="card-head"><h2 id="h-split">How the records were divided</h2><p>{{ metrics.data.rows_used|intcomma }} records after cleaning</p></div>
+    <div class="splitbar" role="img" aria-label="{% for part in metrics.data.parts %}{{ part.name }} {{ part.pct }} percent. {% endfor %}">
+      {% for part in metrics.data.parts %}<span class="split-{{ part.name|lower }}" style="flex:{{ part.pct }}"><b>{{ part.name }}</b> {{ part.pct }}%</span>{% endfor %}
+    </div>
+    <div class="table-wrap" style="margin-top:14px"><table class="table">
+      <thead><tr><th scope="col">Part</th><th scope="col" class="right">Records</th><th scope="col" class="right">Under-performed</th><th scope="col">What it is used for</th></tr></thead>
+      <tbody>{% for part in metrics.data.parts %}<tr><td>{{ part.name }}</td><td class="right num">{{ part.rows|intcomma }}</td><td class="right num">{{ part.under }}%</td><td>{{ part.use }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="help" style="margin-top:12px">The split is made by student and stratified, so no student appears in two parts and each part keeps the same share of under-performing records.</p>
   </section>
 
   <div class="grid grid-2">
     {% for m in models %}
     <section class="card" aria-labelledby="h-m{{ forloop.counter }}">
-      <div class="card-head"><h2 id="h-m{{ forloop.counter }}">{{ m.name }}</h2>{% if m.selected %}<span class="pill pill-solid">{% icon "tick" 14 %}Deployed</span>{% else %}<span class="pill">Baseline</span>{% endif %}</div>
-      <dl class="metric-grid">
-        {% for key, label in metric_names %}
-        <div class="metric"><dt>{{ label }}</dt><dd>{% for k, v in m.test.items %}{% if k == key %}{{ v }}%{% endif %}{% endfor %}<small>5-fold: {% for k, v in m.cv.items %}{% if k == key %}{{ v.mean }} &plusmn; {{ v.std }}{% endif %}{% endfor %}</small></dd></div>
-        {% endfor %}
-      </dl>
-      {% if m.timing %}<p class="help" style="margin-top:12px">Cost to run: {{ m.timing.fit_seconds }} s to train, {{ m.timing.predict_ms }} ms for one prediction.</p>{% endif %}
+      <div class="card-head"><h2 id="h-m{{ forloop.counter }}">{{ m.name }}</h2>{% if m.selected %}<span class="pill pill-solid">{% icon "tick" 14 %}Deployed</span>{% else %}<span class="pill">Not deployed</span>{% endif %}</div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th scope="col">Metric</th><th scope="col" class="right">Test</th><th scope="col" class="right">Validation</th><th scope="col" class="right">Training</th></tr></thead>
+        <tbody>
+          {% for r in m.rows %}<tr><td>{{ r.label }}<span class="cell-sub">{{ r.hint }}</span></td><td class="right num"><strong>{{ r.test }}%</strong></td><td class="right num">{{ r.validation }}%</td><td class="right num">{{ r.train }}%</td></tr>{% endfor %}
+          <tr><td>Brier score<span class="cell-sub">How close the chances are to what happened. Lower is better.</span></td><td class="right num"><strong>{{ m.brier }}</strong></td><td class="right num"></td><td class="right num"></td></tr>
+        </tbody>
+      </table></div>
+      <p class="help" style="margin-top:12px">Flags from a {{ m.threshold_pct }}% chance. 5-fold F1 inside the training set: {{ m.cv_f1.mean }} &plusmn; {{ m.cv_f1.std }}. Settings: {{ m.settings }}.{% if m.timing %} Cost: {{ m.timing.fit_seconds }} s to train, {{ m.timing.predict_ms }} ms for one prediction.{% endif %}</p>
       <h3 style="font-size:1rem;margin:20px 0 10px">Confusion matrix, {{ metrics.data.test_rows|intcomma }} test records</h3>
       <div class="matrix">
         {% for c in m.cells %}<div class="matrix-cell {% if c.good %}good{% else %}bad{% endif %}"><strong>{{ c.n|intcomma }}</strong><span>{{ c.label }}</span><small>{{ c.pct }}% of test records</small></div>{% endfor %}
@@ -33,30 +51,24 @@
     {% endfor %}
   </div>
 
-
-  {% if metrics.learning_curve %}
   <div class="grid grid-2">
     <section class="card" aria-labelledby="h-fit">
-      <div class="card-head"><h2 id="h-fit">Is the model well trained?</h2><p>Training score against unseen score</p></div>
-      <div class="table-wrap"><table class="table">
-        <thead><tr><th scope="col">Model</th><th scope="col" class="right">Accuracy, train / test</th><th scope="col" class="right">F1, train / test</th></tr></thead>
-        <tbody>{% for m in models %}<tr><td>{{ m.name }}</td><td class="right num">{{ m.train.accuracy }}% / {{ m.test.accuracy }}%</td><td class="right num">{{ m.train.f1 }}% / {{ m.test.f1 }}%</td></tr>{% endfor %}</tbody>
-      </table></div>
-      <p class="help" style="margin-top:12px">A model that had memorised its training data would score far higher on it than on unseen records. A model that had learned too little would score poorly on both. Scores this close mean neither is happening.</p>
+      <div class="card-head"><h2 id="h-fit">Is the model well trained?</h2></div>
+      <p>Compare the Training column with the Test column in the tables above. A model that had memorised its training data would score far higher on it than on unseen records. A model that had learned too little would score poorly on both. Scores this close mean neither is happening.</p>
       {% if metrics.tuning_rows %}
       <h3 style="font-size:1rem;margin:20px 0 10px">Settings chosen by grid search</h3>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th scope="col">Model</th><th scope="col" class="right">Tried</th><th scope="col">Chosen</th><th scope="col" class="right">F1 range</th></tr></thead>
+        <thead><tr><th scope="col">Model</th><th scope="col" class="right">Tried</th><th scope="col">Chosen</th><th scope="col" class="right">PR AUC range</th></tr></thead>
         <tbody>{% for t in metrics.tuning_rows %}<tr><td>{{ t.name }}</td><td class="right num">{{ t.combinations }}</td><td>{{ t.settings }}</td><td class="right num">{{ t.worst_pct }} to {{ t.best_pct }}%</td></tr>{% endfor %}</tbody>
       </table></div>
-      <p class="help" style="margin-top:12px">Every combination was scored by 5-fold cross-validation on the training records only. Of the settings within one standard error of the best, the simplest was kept.</p>
-      {% endif %}
+      <p class="help" style="margin-top:12px">Every combination was scored by cross-validation inside the training set. Of the settings within one standard error of the best, the simplest was kept.</p>
+      {% else %}<p class="help" style="margin-top:12px">This version was retrained from the browser with the settings found by the last grid search.</p>{% endif %}
     </section>
     <section class="card" aria-labelledby="h-curve">
       <div class="card-head"><h2 id="h-curve">Would more data help?</h2><p>Learning curve, {{ metrics.selected }}</p></div>
-      <svg class="curve" viewBox="0 0 300 124" role="img" aria-label="Learning curve. F1 on unseen folds: {% for r in metrics.learning_curve %}{{ r.rows|intcomma }} rows {{ r.cv_pct }} percent{% if not forloop.last %}, {% endif %}{% endfor %}">
+      <svg class="curve" viewBox="0 0 300 124" role="img" aria-label="Learning curve. PR AUC on unseen folds: {% for r in metrics.learning_curve %}{{ r.rows|intcomma }} rows {{ r.cv_pct }} percent{% if not forloop.last %}, {% endif %}{% endfor %}">
         <line class="axis" x1="34" x2="290" y1="100" y2="100"/><line class="axis" x1="34" x2="34" y1="10" y2="100"/>
-        <text x="28" y="14" text-anchor="end">100%</text><text x="28" y="59" text-anchor="end">85%</text><text x="28" y="103" text-anchor="end">70%</text>
+        <text x="28" y="14" text-anchor="end">100%</text><text x="28" y="59" text-anchor="end">75%</text><text x="28" y="103" text-anchor="end">50%</text>
         <line class="grid-line" x1="34" x2="290" y1="55" y2="55"/>
         <polyline class="curve-train" points="{{ metrics.curve_train }}"/>
         <polyline class="curve-cv" points="{{ metrics.curve_cv }}"/>
@@ -64,39 +76,36 @@
         <text x="34" y="118" text-anchor="start">{{ metrics.learning_curve.0.rows|intcomma }} rows</text>
         <text x="290" y="118" text-anchor="end">{% with last=metrics.learning_curve|last %}{{ last.rows|intcomma }} rows{% endwith %}</text>
       </svg>
-      <p class="curve-key"><span class="key-cv">F1 on unseen folds</span><span class="key-train">F1 on the training slice</span></p>
+      <p class="curve-key"><span class="key-cv">PR AUC on unseen folds</span><span class="key-train">PR AUC on the training slice</span></p>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th scope="col">Training rows</th><th scope="col" class="right">Training F1</th><th scope="col" class="right">Unseen F1</th></tr></thead>
+        <thead><tr><th scope="col">Training rows</th><th scope="col" class="right">Training</th><th scope="col" class="right">Unseen</th></tr></thead>
         <tbody>{% for r in metrics.learning_curve %}<tr><td class="num">{{ r.rows|intcomma }}</td><td class="right num">{{ r.train_pct }}%</td><td class="right num">{{ r.cv_pct }}%</td></tr>{% endfor %}</tbody>
       </table></div>
-      <p class="help" style="margin-top:12px">When the unseen score stops rising, extra rows no longer add accuracy: what remains is the part of a student's result that these three indicators cannot explain.</p>
+      <p class="help" style="margin-top:12px">When the unseen score stops rising, extra rows no longer add skill: what remains is the part of a student's result that these three indicators cannot explain.</p>
     </section>
   </div>
-  {% endif %}
 
-  {% if metrics.calibration %}
   <div class="grid grid-2">
     <section class="card" aria-labelledby="h-bands">
       <div class="card-head"><h2 id="h-bands">What each risk band meant in the test</h2></div>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th scope="col">Band</th><th scope="col">Chance</th><th scope="col" class="right">Students</th><th scope="col" class="right">Failed</th></tr></thead>
-        <tbody>{% for b in metrics.calibration.bands %}<tr><td>{% risk_badge b.band %}</td><td>{% if b.band == "Low" %}Under {{ metrics.calibration.flag_pct }}%{% elif b.band == "Medium" %}{{ metrics.calibration.flag_pct }} to {{ metrics.calibration.high_pct }}%{% else %}{{ metrics.calibration.high_pct }}% or more{% endif %}</td><td class="right num">{{ b.n|intcomma }}</td><td class="right num">{% if b.observed_pct is not None %}{{ b.observed_pct }}%{% endif %}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th scope="col">Band</th><th scope="col">Chance</th><th scope="col" class="right">Records</th><th scope="col" class="right">Under-performed</th></tr></thead>
+        <tbody>{% for b in metrics.calibration.bands %}<tr><td>{% risk_badge b.band %}</td><td>{% if b.band == "Low" %}Under {{ metrics.calibration.flag_pct }}%{% elif b.band == "Medium" %}{{ metrics.calibration.flag_pct }}% to under {{ metrics.calibration.high_pct }}%{% else %}{{ metrics.calibration.high_pct }}% or more{% endif %}</td><td class="right num">{{ b.n|intcomma }}</td><td class="right num">{% if b.observed_pct is not None %}{{ b.observed_pct }}%{% endif %}</td></tr>{% endfor %}</tbody>
       </table></div>
-      <p class="help" style="margin-top:12px">"Failed" is the share of test students in the band who went on to under-perform. Medium and high together are the students the model flags as at risk, which is the decision the precision and recall figures describe.</p>
+      <p class="help" style="margin-top:12px"><strong>Low:</strong> below the intervention threshold. <strong>Medium:</strong> flagged for attention, but the chance is under 50%. <strong>High:</strong> the chance is 50% or more. Medium and high together are the records the model flags, which is the decision the precision and recall figures describe.</p>
     </section>
     <section class="card" aria-labelledby="h-cal">
-      <div class="card-head"><h2 id="h-cal">Is the chance honest?</h2><p>{{ metrics.calibration.method }}</p></div>
+      <div class="card-head"><h2 id="h-cal">Is the chance honest?</h2><p>Checked on the test set</p></div>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th scope="col">Chance shown</th><th scope="col" class="right">Students</th><th scope="col" class="right">Average</th><th scope="col" class="right">Actual</th></tr></thead>
+        <thead><tr><th scope="col">Chance shown</th><th scope="col" class="right">Records</th><th scope="col" class="right">Average</th><th scope="col" class="right">Actual</th></tr></thead>
         <tbody>{% for r in metrics.calibration.reliability %}<tr><td>{{ r.range }}</td><td class="right num">{{ r.n|intcomma }}</td><td class="right num">{{ r.predicted_pct }}%</td><td class="right num">{{ r.observed_pct }}%</td></tr>{% endfor %}</tbody>
       </table></div>
-      <p class="help" style="margin-top:12px">Both models weight the under-performing minority more heavily, which inflates the raw score. Calibration corrects that, so the average chance shown should sit close to the share who actually under-performed. Brier score (lower is better): {{ metrics.calibration.brier_raw }} before, {{ metrics.calibration.brier_calibrated }} after.</p>
+      <p class="help" style="margin-top:12px">Both models weight the under-performing minority more heavily, which inflates the raw score. {{ metrics.calibration.method }} corrects that, so the average chance shown should sit close to the share who actually under-performed. Brier score on the test set: {{ metrics.calibration.brier_raw }} before, {{ metrics.calibration.brier_calibrated }} after.</p>
     </section>
   </div>
-  {% endif %}
   <div class="grid grid-2">
     <section class="card" aria-labelledby="h-imp">
-      <div class="card-head"><h2 id="h-imp">Which indicators matter</h2><p>Share of the model's skill lost when each one is scrambled</p></div>
+      <div class="card-head"><h2 id="h-imp">Which indicators matter</h2><p>Share of the model's skill (PR AUC) lost when each one is scrambled</p></div>
       <div class="compare">
         {% for i in metrics.importance %}<div class="compare-row" style="grid-template-columns:150px 1fr 48px"><span>{{ i.label }}</span><div class="compare-bar"><span style="--v:{{ i.pct }}"></span></div><b>{{ i.pct }}%</b></div>{% endfor %}
       </div>
@@ -121,21 +130,23 @@
         <div><dt>Duplicates removed</dt><dd>{{ metrics.data.duplicates_removed|intcomma }}</dd></div>
         <div><dt>Incomplete, excluded</dt><dd>{{ metrics.data.missing_removed|intcomma }}</dd></div>
         <div><dt>Records used</dt><dd>{{ metrics.data.rows_used|intcomma }}</dd></div>
-        <div><dt>Train / test</dt><dd>{{ metrics.data.train_rows|intcomma }} / {{ metrics.data.test_rows|intcomma }}</dd></div>
         <div><dt>Under-performed</dt><dd>{{ metrics.data.under_pct }}%</dd></div>
+        <div><dt>Label</dt><dd>{{ metrics.data.label_source }}</dd></div>
+        <div><dt>Trained</dt><dd>{{ metrics.trained_at|slice:":10" }}</dd></div>
+        <div><dt>Random seed</dt><dd>{{ metrics.seed }}</dd></div>
       </dl>
-      <div class="banner banner-warn" style="margin:16px 0 0">{% icon "info" %}<span>The bundled dataset is synthetic. It was generated to follow Nigerian assessment rules, not collected from any institution. Retrain on real, anonymised records before relying on these figures.</span></div>
+      <div class="banner banner-warn" style="margin:16px 0 0">{% icon "info" %}<span>The bundled dataset is synthetic. It was simulated course by course to follow Nigerian assessment rules, not collected from any institution. Retrain on real, anonymised records before relying on these figures.</span></div>
     </section>
     <section class="card" aria-labelledby="h-method">
       <div class="card-head"><h2 id="h-method">Method</h2></div>
       <ol class="steps-mini">
         <li><span>Duplicates are removed. Records missing any indicator are excluded, never estimated.</span></li>
-        <li><span>Names are dropped. Only CA score, attendance and the previous result (as a percentage of its GPA scale) reach the model.</span></li>
-        <li><span>The data is split 80/20, keeping the same share of under-performing students in both parts.</span></li>
-        <li><span>Both models weight the under-performing minority more heavily, so they are not rewarded for ignoring it.</span></li>
-        <li><span>5-fold cross-validation on the training part checks that the scores hold across different splits.</span></li>
-        <li><span>The model with the better F1-score is deployed. On a near tie the simpler Logistic Regression is kept.</span></li>
-        <li><span>The deployed model's score is calibrated, so the chance shown to a lecturer matches how often students with that score really under-performed.</span></li>
+        <li><span>Names are dropped. Only CA, attendance and the previous result (as a percentage of its GPA scale) reach the model.</span></li>
+        <li><span>Each record is labelled from its actual outcome. {{ definition.target }}.</span></li>
+        <li><span>The records are divided 70% training, 20% testing and 10% validation, by student and stratified.</span></li>
+        <li><span>Random Forest and Logistic Regression are tuned and trained on the training part only. Both weight the under-performing minority more heavily.</span></li>
+        <li><span>The validation part calibrates each model's score, sets the flag threshold and decides which model is deployed. On a near tie the simpler Logistic Regression is kept.</span></li>
+        <li><span>The test part is used once, at the end, for the figures on this page.</span></li>
       </ol>
 
     </section>
@@ -147,9 +158,10 @@
     <div class="card-head"><h2 id="h-retrain">Retrain the model</h2><p>Administrators only</p></div>
     <form method="post" action="{% url 'model_retrain' %}" enctype="multipart/form-data" data-busy style="max-width:640px">
       {% csrf_token %}
+      {% include "core/_field.html" with field=form.kind %}
       {% include "core/_field.html" with field=form.file %}
       <div class="form-actions"><button class="btn" type="submit">{% icon "refresh" 18 %}Retrain now</button></div>
-      <p class="help" style="margin-top:10px">Training takes up to a minute. Both models are trained again and compared. Predictions already in the history keep the version they were made with.</p>
+      <p class="help" style="margin-top:10px">Training takes up to a minute and reuses the settings from the last grid search. Both algorithms are trained again and compared. Predictions already in the history keep the version they were made with.</p>
     </form>
   </section>
   {% endif %}

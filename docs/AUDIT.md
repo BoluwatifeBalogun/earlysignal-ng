@@ -6,9 +6,12 @@ three parts: a line-by-line check of the build against every objective, requirem
 design decision in the write-up; a validity check of the model beyond its headline
 metrics; and a field scenario run in a real browser.
 
-> Note, 3 December 2026: the model has since been retrained on 23,254 records with a
-> grid search. The figures in this audit describe the earlier 5,783-record model. Current
-> figures are in PLAN.md section 7 and on the Model performance page.
+> Note, 3 December 2026: since this audit the system has been retrained with corrected
+> labels (final GPA of 1.50 or below; final course score below 45%), separate models for
+> all courses and one course, a 70/20/10 split and 23,249 and 46,410 records. The figures
+> below describe the earlier single 5,783-record model. Current figures are in PLAN.md
+> section 7 and on the Model performance page. Open matter 3 is superseded: Logistic
+> Regression is now the deployed model for both tasks.
 
 ## 1. Verdict
 

@@ -48,7 +48,7 @@
       <li><span><strong>Attendance.</strong> Classes attended out of classes held, in all courses or in the one course. Below {{ requirement }}% a student is usually barred from the exam.</span></li>
       <li><span><strong>Previous GPA.</strong> Last completed semester, out of {{ student.gpa_scale|floatformat:2 }} for a {{ student.institution_type|lower }}.</span></li>
     </ol>
-    <p class="help" style="margin-top:16px">The model learned from whole-semester records. For one course it reads that course's CA and attendance through the same model, so treat a course result as a guide to where to look first.</p>
+    <p class="help" style="margin-top:16px">Each choice has its own model. All courses together predicts a final GPA of 1.50 or below. One course predicts a final score below 45% in that course.</p>
     <p class="help" style="margin-top:10px">Leave nothing blank. The model was trained only on complete records, so it does not guess missing figures.</p>
     {% if record and record.has_prediction %}<div class="banner banner-info" style="margin:16px 0 0">{% icon "info" %}<span>Saving a correction refreshes this record's prediction.</span></div>{% endif %}
   </aside>

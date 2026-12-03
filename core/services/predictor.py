@@ -15,61 +15,68 @@ import numpy as np
 from core import nigeria
 from ml import explain
 from ml.pipeline import (
-    DECISION_THRESHOLD, FEATURE_LABELS, FEATURES, HIGH_FROM, METRICS_PATH, MODEL_PATH,
-    RF_NAME, band_for, calibrate,
+    COURSE, FEATURE_LABELS, FEATURES, HIGH_FROM, KINDS, RF_NAME, SEMESTER,
+    band_for, calibrate, metrics_path, model_path,
 )
 
 OUTCOME_UNDER = "At risk of under-performing"
 OUTCOME_PASS = "On track to pass"
 
 _lock = threading.Lock()
-_cache: dict = {"mtime": None, "bundle": None}
+_cache: dict = {}
 
 
 class ModelNotTrained(RuntimeError):
     pass
 
 
-def model_ready() -> bool:
-    return MODEL_PATH.exists()
+def model_ready(kind: str | None = None) -> bool:
+    """With no kind: are both models (all courses, one course) available?"""
+    kinds = [kind] if kind else list(KINDS)
+    return all(model_path(k).exists() for k in kinds)
 
 
-def load_bundle() -> dict:
-    if not MODEL_PATH.exists():
+def load_bundle(kind: str = SEMESTER) -> dict:
+    path = model_path(kind)
+    if not path.exists():
         raise ModelNotTrained(
-            "No trained model was found. Run: python manage.py train_model"
+            f"No trained model for '{KINDS[kind]['label']}' was found. "
+            "Run: python manage.py train_model"
         )
-    mtime = MODEL_PATH.stat().st_mtime
+    mtime = path.stat().st_mtime
     with _lock:
-        if _cache["mtime"] != mtime:
-            bundle = joblib.load(MODEL_PATH)
+        cached = _cache.get(kind)
+        if not cached or cached["mtime"] != mtime:
+            bundle = joblib.load(path)
             if hasattr(bundle["model"], "n_jobs"):
                 bundle["model"].n_jobs = 1  # single predictions: threads only add latency
-            _cache.update(mtime=mtime, bundle=bundle)
-        return _cache["bundle"]
+            _cache[kind] = cached = {"mtime": mtime, "bundle": bundle}
+        return cached["bundle"]
 
 
-def load_metrics() -> dict | None:
-    if not METRICS_PATH.exists():
+def load_metrics(kind: str = SEMESTER) -> dict | None:
+    path = metrics_path(kind)
+    if not path.exists():
         return None
-    return json.loads(METRICS_PATH.read_text())
+    return json.loads(path.read_text())
 
 
-def outcome_for(score: float) -> str:
+def outcome_for(chance: float, threshold: float) -> str:
     """The classifier's decision, the thing precision and recall measure."""
-    return OUTCOME_UNDER if score >= DECISION_THRESHOLD else OUTCOME_PASS
+    return OUTCOME_UNDER if chance >= threshold else OUTCOME_PASS
 
 
-def display_percent(chance: float) -> int:
-    # A forest can vote unanimously, but no forecast is certain.
-    return min(max(round(chance * 100), 1), 99)
+def display_percent(chance: float) -> float:
+    """The chance as a percentage to one decimal place, so 0.2%, 0.6% and
+    1.3% stay distinct. Bounded just inside 0 and 100: no forecast is certain."""
+    return float(min(max(round(chance * 100, 1), 0.1), 99.9))
 
 
-def band_thresholds() -> dict:
+def band_thresholds(kind: str = SEMESTER) -> dict:
     """Band edges on the calibrated chance, as whole percentages."""
-    bundle = load_bundle()
+    bundle = load_bundle(kind)
     return {
-        "flag_from": round(float(calibrate(DECISION_THRESHOLD, bundle.get("calibration"))) * 100),
+        "flag_from": round(float(bundle["threshold"]) * 100),
         "high_from": round(HIGH_FROM * 100),
     }
 
@@ -87,12 +94,19 @@ def validate_inputs(ca_score, attendance_rate, previous_result) -> np.ndarray:
     return np.array(values, dtype=float)
 
 
-def predict(ca_score, attendance_rate, previous_result) -> dict:
-    """Return the outcome, risk band and per-indicator explanation."""
+def predict(ca_score, attendance_rate, previous_result, kind: str = SEMESTER) -> dict:
+    """Return the outcome, risk band and per-indicator explanation.
+
+    kind picks the model: SEMESTER (all courses together, GPA of 1.50 or
+    below) or COURSE (one course, final score below 45%).
+    """
+    if kind not in KINDS:
+        raise ValueError("Unknown prediction type.")
     x = validate_inputs(ca_score, attendance_rate, previous_result)
-    bundle = load_bundle()
+    bundle = load_bundle(kind)
     model = bundle["model"]
     cal = bundle.get("calibration")
+    threshold = float(bundle["threshold"])
     score = float(model.predict_proba(x.reshape(1, -1))[0, 1])
     chance = float(calibrate(score, cal))
 
@@ -118,21 +132,36 @@ def predict(ca_score, attendance_rate, previous_result) -> dict:
         }
         for i, f in enumerate(FEATURES)
     ]
-    band = band_for(score, chance)
+    band = band_for(chance, threshold)
     return {
+        "kind": kind,
         "probability": round(chance, 4),
         "score": round(score, 4),
         "percent": display_percent(chance),
-        "outcome": outcome_for(score),
+        "outcome": outcome_for(chance, threshold),
         "risk": band,
         "baseline": round(baseline, 4),
-        "baseline_percent": round(baseline * 100),
+        "baseline_percent": round(baseline * 100, 1),
         "factors": factors,
-        "advice": advice(x, factors, band),
+        "advice": advice(x, factors, band, kind),
+        "attendance_warning": attendance_warning(x[1]),
         "cautions": cautions(x, bundle),
         "model_name": bundle["name"],
         "model_version": bundle["version"],
     }
+
+
+def attendance_warning(attendance: float) -> str:
+    """A separate warning. Falling under the attendance requirement is a rule
+    about sitting examinations; it does not by itself mean the student has
+    under-performed, so it is reported apart from the prediction."""
+    if attendance >= nigeria.ATTENDANCE_REQUIREMENT:
+        return ""
+    return (
+        f"Attendance is {attendance:g}%, below the {nigeria.ATTENDANCE_REQUIREMENT}% most "
+        "institutions require before a student may sit an examination. This warning is "
+        "separate from the academic prediction."
+    )
 
 
 def cautions(x: np.ndarray, bundle: dict) -> list[str]:
@@ -153,16 +182,15 @@ def cautions(x: np.ndarray, bundle: dict) -> list[str]:
     return notes
 
 
-def advice(x: np.ndarray, factors: list[dict], band: str) -> list[str]:
+def advice(x: np.ndarray, factors: list[dict], band: str, kind: str = SEMESTER) -> list[str]:
     """Plain-language follow-ups. These are prompts for the adviser's own
     judgement, never automatic decisions."""
     ca, attendance, previous = x
     notes = []
     if attendance < nigeria.ATTENDANCE_REQUIREMENT:
         notes.append(
-            f"Attendance is {attendance:.0f}%, below the {nigeria.ATTENDANCE_REQUIREMENT}% most "
-            "institutions require to sit an examination. Find out what is keeping the student "
-            "away and agree an attendance plan."
+            "Find out what is keeping the student away from class and agree an attendance "
+            "plan before the examination period."
         )
     elif attendance < 85 and band != "Low":
         notes.append(
@@ -202,14 +230,15 @@ def advice(x: np.ndarray, factors: list[dict], band: str) -> list[str]:
     return notes
 
 
-def predict_many(rows) -> list[dict]:
+def predict_many(rows, kind: str = SEMESTER) -> list[dict]:
     """Chance, outcome and band for many records at once (bulk import).
     Explanations are filled in the first time each record is opened."""
-    bundle = load_bundle()
+    bundle = load_bundle(kind)
+    threshold = float(bundle["threshold"])
     scores = bundle["model"].predict_proba(np.asarray(rows, dtype=float))[:, 1]
     chances = calibrate(scores, bundle.get("calibration"))
     return [
         {"probability": round(float(c), 4), "score": round(float(s), 4),
-         "outcome": outcome_for(float(s)), "risk": band_for(float(s), float(c))}
+         "outcome": outcome_for(float(c), threshold), "risk": band_for(float(c), threshold)}
         for s, c in zip(scores, chances)
     ]

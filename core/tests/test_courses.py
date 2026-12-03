@@ -36,7 +36,8 @@ class CourseRecordTests(AppTestCase):
         self.assertEqual(rec.prediction.risk_category, Prediction.HIGH)
         page = self.client.get(reverse("record_detail", args=[rec.pk]))
         self.assertContains(page, "COM 412 Compiler Construction")
-        self.assertContains(page, "one-course estimate")
+        self.assertContains(page, "final score in the course is below 45%")
+        self.assertTrue(rec.prediction.model_version.startswith("course-"))
 
     def test_course_name_is_required_for_a_course_record(self):
         self.as_lecturer()

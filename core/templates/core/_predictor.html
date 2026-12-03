@@ -1,6 +1,10 @@
-{% load ui %}<div class="predictor{% if fixed_scale %} predictor-wide{% endif %}" data-predictor data-url="{% url 'api_try' %}" data-scale="{{ scale }}" data-requirement="75">
+{% load ui %}<div class="predictor{% if fixed_scale %} predictor-wide{% endif %}" data-predictor data-url="{% url 'api_try' %}" data-scale="{{ scale }}" data-requirement="75" data-kind="{{ kind|default:"semester" }}">
   <div class="stack" style="gap:14px">
     {% if not fixed_scale %}
+    <fieldset class="segmented"><legend class="sr-only">What to predict</legend>
+      <label><input type="radio" name="demo-kind" value="semester" checked><span>All courses</span></label>
+      <label><input type="radio" name="demo-kind" value="course"><span>One course</span></label>
+    </fieldset>
     <fieldset class="segmented"><legend class="sr-only">Institution type and GPA scale</legend>
       <label><input type="radio" name="demo-scale" value="4" checked><span>Polytechnic, 4.00</span></label>
       <label><input type="radio" name="demo-scale" value="5"><span>University, 5.00</span></label>
@@ -13,7 +17,7 @@
     <div class="slider">
       <label for="{{ pid }}-att">Attendance</label><output data-out="att" for="{{ pid }}-att">{{ att }}%</output>
       <input id="{{ pid }}-att" type="range" min="0" max="100" step="1" value="{{ att }}" data-input="att">
-      <p class="slider-note" data-out="att-note" hidden>Below the 75% usually required to sit an exam.</p>
+      <p class="slider-note" data-out="att-note" hidden>Attendance warning: below the 75% usually required to sit an exam. This is separate from the prediction.</p>
     </div>
     <div class="slider">
       <label for="{{ pid }}-gpa">Previous GPA</label><output data-out="gpa" for="{{ pid }}-gpa">{{ gpa }}</output>

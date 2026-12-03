@@ -25,7 +25,7 @@ MAX_IMPORT_ROWS = 2000
 
 def store_prediction(record: AcademicRecord, user=None) -> Prediction:
     """Run the model on one record and save the result against it."""
-    result = predictor.predict(*record.features)
+    result = predictor.predict(*record.features, kind=record.kind)
     earlier = Prediction.objects.filter(record=record).values_list("explanation", flat=True).first() or {}
     prediction, _ = Prediction.objects.update_or_create(
         record=record,
@@ -37,6 +37,7 @@ def store_prediction(record: AcademicRecord, user=None) -> Prediction:
                 "baseline": result["baseline"],
                 "score": result["score"],
                 "cautions": result["cautions"],
+                "attendance_warning": result["attendance_warning"],
                 **({"superseded": earlier["superseded"]} if earlier.get("superseded") else {}),
                 "factors": result["factors"],
                 "advice": result["advice"],
@@ -60,10 +61,14 @@ def ensure_explanation(prediction: Prediction) -> Prediction:
 def store_predictions_bulk(records: list[AcademicRecord], user=None) -> int:
     if not records:
         return 0
-    bundle = predictor.load_bundle()
-    results = predictor.predict_many([r.features for r in records])
-    Prediction.objects.bulk_create(
-        [
+    rows = []
+    for kind in ("semester", "course"):  # each record goes to its own model
+        batch = [r for r in records if r.kind == kind]
+        if not batch:
+            continue
+        bundle = predictor.load_bundle(kind)
+        results = predictor.predict_many([r.features for r in batch], kind=kind)
+        rows += [
             Prediction(
                 record=r,
                 predicted_outcome=res["outcome"],
@@ -74,9 +79,9 @@ def store_predictions_bulk(records: list[AcademicRecord], user=None) -> int:
                 model_version=bundle["version"],
                 requested_by=user,
             )
-            for r, res in zip(records, results)
+            for r, res in zip(batch, results)
         ]
-    )
+    Prediction.objects.bulk_create(rows)
     return len(records)
 
 

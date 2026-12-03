@@ -1,4 +1,4 @@
-{% extends "core/base_app.html" %}{% load ui %}
+{% extends "core/base_app.html" %}{% load ui humanize %}
 {% block title %}{{ student.full_name }}, {{ record.session }}{% if record.is_course %} {{ record.course_label }}{% endif %} | EarlySignal NG{% endblock %}
 {% block content %}
 <nav class="crumbs" aria-label="Breadcrumb"><a href="{% url 'student_list' %}">Students</a>{% icon "chevron" 14 %}<a href="{% url 'student_detail' student.pk %}">{{ student.full_name }}</a>{% icon "chevron" 14 %}<span>{{ record.session }} {{ record.get_semester_display|lower }}{% if record.is_course %}, {{ record.course_label }}{% endif %}</span></nav>
@@ -28,13 +28,14 @@
         <div class="signal-text">
           {% risk_badge prediction.risk_category "lg" %}
           <h2 id="h-signal">{{ prediction.predicted_outcome }}</h2>
-          <p>{% if record.is_course %}{% if prediction.risk_category == "High" %}More likely than not to under-perform in this course. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student in this course, though still more likely to pass it than not. A check-in is worth the time.{% else %}The figures for this course look like records that ended above a pass mark.{% endif %}{% elif prediction.risk_category == "High" %}More likely than not to end the semester below a pass average. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student, though still more likely to pass than not. A check-in is worth the time.{% else %}The indicators look like records that ended the semester above a pass average.{% endif %}</p>
-          {% if evidence %}<p class="help" style="margin-top:8px">When the model was tested, {{ evidence.pct }}% of the {{ evidence.n }} students it placed in this band went on to under-perform.</p>{% endif %}
+          <p>{% if record.is_course %}{% if prediction.risk_category == "High" %}More likely than not to score below 45% in this course. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student in this course, though still more likely to pass it than not. A check-in is worth the time.{% else %}The figures for this course look like records that ended at 45% or above.{% endif %}{% elif prediction.risk_category == "High" %}More likely than not to end the semester with a GPA of 1.50 or below. Worth a conversation now.{% elif prediction.risk_category == "Medium" %}Riskier than a typical student, though still more likely to pass than not. A check-in is worth the time.{% else %}The indicators look like records that ended the semester with a GPA above 1.50.{% endif %}</p>
+          {% if thresholds %}<p class="help" style="margin-top:8px">{{ target_definition }}. Low is under {{ thresholds.flag_from }}%, medium is {{ thresholds.flag_from }}% to under {{ thresholds.high_from }}%, high is {{ thresholds.high_from }}% or more.</p>{% endif %}
+          {% if evidence %}<p class="help" style="margin-top:8px">When the model was tested, {{ evidence.pct }}% of the {{ evidence.n|intcomma }} test records it placed in this band went on to under-perform.</p>{% endif %}
         </div>
       </div>
     </section>
 
-    {% if record.is_course and prediction %}<div class="banner banner-info" style="margin:0">{% icon "info" %}<span>This is a one-course estimate. The model learned from whole-semester records and is reading this course's CA and attendance through the same lens, so use it to decide where to look first.</span></div>{% endif %}
+    {% if attendance_warning %}<div class="banner banner-warn" style="margin:0">{% icon "alert" %}<span><strong>Attendance warning.</strong> {{ attendance_warning }}</span></div>{% endif %}
     {% for note in cautions %}<div class="banner banner-warn" style="margin:0">{% icon "alert" %}<span>{{ note }}</span></div>{% endfor %}
     <section class="card" aria-labelledby="h-why">
       <div class="card-head"><h2 id="h-why">Why the model says this</h2><p>Starting point: {{ baseline_pct }}%. This record: {{ prediction.percent }}%.</p></div>
@@ -59,7 +60,7 @@
     {% if model_ready %}
     <section class="card no-print" aria-labelledby="h-whatif">
       <div class="card-head"><h2 id="h-whatif">What would move the signal?</h2><p>Nothing here is saved</p></div>
-      {% include "core/_predictor.html" with pid="whatif" ca=record.ca_score|floatformat:0 att=record.attendance_rate|floatformat:0 gpa=record.previous_gpa scale=student.gpa_scale fixed_scale=True %}
+      {% include "core/_predictor.html" with pid="whatif" ca=record.ca_score|floatformat:0 att=record.attendance_rate|floatformat:0 gpa=record.previous_gpa scale=student.gpa_scale fixed_scale=True kind=kind %}
     </section>
     {% endif %}
 

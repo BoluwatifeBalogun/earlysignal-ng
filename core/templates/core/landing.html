@@ -31,9 +31,9 @@
       </div>
       {% if metrics %}
       <div class="hero-proof">
-        <div><strong class="num"><span data-ticker="{% widthratio selected.test.accuracy 1 100 %}">0</span>%</strong><span>accuracy on unseen records</span></div>
-        <div><strong class="num"><span data-ticker="{% widthratio selected.test.recall 1 100 %}">0</span>%</strong><span>of struggling students caught</span></div>
-        <div><strong class="num"><span data-ticker="{{ metrics.data.rows_used }}">0</span></strong><span>records behind the model</span></div>
+        <div><strong class="num"><span data-ticker="{{ accuracy_pct }}" data-decimals="1">0</span>%</strong><span>accuracy on unseen records</span></div>
+        <div><strong class="num"><span data-ticker="{{ recall_pct }}" data-decimals="1">0</span>%</strong><span>of struggling students caught</span></div>
+        <div><strong class="num"><span data-ticker="{{ records_total }}">0</span></strong><span>records behind the two models</span></div>
       </div>
       {% endif %}
     </div>
@@ -82,22 +82,21 @@
   <div class="wrap">
     <div class="section-head" data-reveal>
       <h2>Tested the way the write-up promised.</h2>
-      <p>Two models were trained on the same records and scored on a fifth of the data that neither had seen. The better one is deployed.</p>
+      <p>Two algorithms were trained on 70% of the records, compared on a separate 10%, and scored once on a final 20% that neither had seen. The better one is deployed.</p>
     </div>
     <div class="bento">
       <article class="tile tile-dark b-3" data-reveal>
         <p class="tile-big num"><span data-ticker="{% widthratio selected.test.accuracy 1 1000 %}" data-decimals="0">0</span><small> in 1,000</small></p>
         <h3>Predictions that matched what happened</h3>
-        <p>{{ metrics.selected }} against the Logistic Regression baseline, on {{ metrics.data.test_rows|intcomma }} held-out records.</p>
-        <div class="compare" role="img" aria-label="Accuracy: Random Forest {% widthratio metrics.models|dictget:'Random Forest' 1 100 %} percent, Logistic Regression {% widthratio metrics.models|dictget:'Logistic Regression' 1 100 %} percent">
-          <div class="compare-row"><span>Random Forest</span><div class="compare-bar"><span style="--v:{% widthratio metrics.models|dictget:'Random Forest' 1 100 %}"></span></div><b>{% widthratio metrics.models|dictget:'Random Forest' 1 100 %}%</b></div>
-          <div class="compare-row"><span>Logistic Reg.</span><div class="compare-bar alt"><span style="--v:{% widthratio metrics.models|dictget:'Logistic Regression' 1 100 %}"></span></div><b>{% widthratio metrics.models|dictget:'Logistic Regression' 1 100 %}%</b></div>
+        <p>Random Forest against Logistic Regression, on {{ metrics.data.test_rows|intcomma }} held-out records for the all-courses model.</p>
+        <div class="compare" role="img" aria-label="Accuracy: {% for c in compare %}{{ c.name }} {{ c.pct }} percent{% if not forloop.last %}, {% endif %}{% endfor %}">
+          {% for c in compare %}<div class="compare-row"><span>{{ c.short }}</span><div class="compare-bar{% if not c.selected %} alt{% endif %}"><span style="--v:{{ c.pct }}"></span></div><b>{{ c.pct }}%</b></div>{% endfor %}
         </div>
       </article>
       <article class="tile b-3" data-reveal style="--i:1">
         <p class="tile-big num" style="color:var(--green-600)"><span data-ticker="{{ selected.confusion.tp }}">0</span><small style="color:var(--ink)"> of {{ selected.confusion.tp|add:selected.confusion.fn }}</small></p>
         <h3>Struggling students caught early</h3>
-        <p>Missing a student who needs help costs more than a false alarm, so the model is tuned to favour recall. It missed {{ selected.confusion.fn }} and raised {{ selected.confusion.fp }} alarms that turned out not to be needed.</p>
+        <p>Missing a student who needs help costs more than a false alarm, so the model weights struggling students more heavily. It missed {{ selected.confusion.fn }} and raised {{ selected.confusion.fp }} alarms that turned out not to be needed.</p>
       </article>
       <article class="tile b-2" data-reveal>
         <h3>Never a black box</h3>

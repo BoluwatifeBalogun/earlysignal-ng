@@ -148,6 +148,11 @@ class AcademicRecord(models.Model):
         return bool(self.course_title)
 
     @property
+    def kind(self) -> str:
+        """Which model reads this record: 'course' or 'semester'."""
+        return "course" if self.is_course else "semester"
+
+    @property
     def course_label(self) -> str:
         """'SWD 423 Software Testing', or '' for a whole-semester record."""
         return " ".join(part for part in (self.course_code, self.course_title) if part)
@@ -216,7 +221,6 @@ class Prediction(models.Model):
         return f"{self.record} -> {self.risk_category}"
 
     @property
-    def percent(self) -> int:
-        # A forest can vote unanimously, but no forecast is certain, so the
-        # figure shown to people stays between 1 and 99.
-        return min(max(round(self.probability * 100), 1), 99)
+    def percent(self) -> float:
+        """Chance of under-performing as a percentage, to one decimal place."""
+        return float(min(max(round(self.probability * 100, 1), 0.1), 99.9))

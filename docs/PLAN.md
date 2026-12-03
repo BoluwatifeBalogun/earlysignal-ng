@@ -20,10 +20,15 @@ case study set to Nigeria as a whole.
 
 ## 2. The algorithm
 
-### 2.1 Training (run once, or whenever new data arrives)
+### 2.1 Training (run once per task, or whenever new data arrives)
+
+There are two prediction tasks, each with its own dataset and its own model:
+
+- All courses together: under-perform means a final semester GPA of 1.50 or below.
+- One course: under-perform means a final score in the course below 45%.
 
 ```
-1. LOAD the labelled records (CSV)
+1. LOAD the records with their actual outcomes (CSV)
 2. CLEAN
    a. drop name columns; keep reference codes only
    b. drop exact duplicate rows
@@ -31,54 +36,54 @@ case study set to Nigeria as a whole.
    d. drop rows with a value outside 0 to 100
    e. previous_result = previous_gpa / gpa_scale * 100
       (4.00 scale for polytechnics, 5.00 for universities and colleges of education)
-3. LABEL   target = 1 if outcome is "Under-perform" (semester average below 50), else 0
-4. SPLIT   80% train, 20% test, stratified on the target, fixed seed
-5. TRAIN two candidates on the training part
-   a. Random Forest: 300 trees, balanced class weights; depth, leaf size and features
-      per split chosen by grid search
-   b. Logistic Regression: standardised inputs, balanced class weights; C chosen by
-      grid search
-6. VALIDATE each with 5-fold stratified cross-validation on the training part
-7. TEST each on the held-out 20%: accuracy, precision, recall, F1, ROC AUC, confusion matrix
-8. SELECT the model with the higher cross-validated F1 on the under-perform class.
-   If the gap is under 0.005, keep Logistic Regression because it is easier to interpret.
-   Also report McNemar's exact test (is the gap more than noise?) and what each model
-   costs to train and to run, since section 1.8 names computational efficiency.
-9. CALIBRATE the chosen model. Balanced class weights inflate the raw score, so a
-   two-parameter logistic curve (Platt scaling) is fitted on out-of-fold training
-   predictions and checked on the test set. The chance shown to a lecturer is the
-   calibrated one.
-10. TEST THE HYPOTHESIS, as section 1.5 frames it: is accuracy on unseen records
-   meaningfully better than chance?
-   a. held-out accuracy against the majority-class baseline
+3. LABEL from the actual outcome
+      all courses: target = 1 if final_gpa <= 1.50, else 0
+      one course:  target = 1 if final_score < 45, else 0
+4. SPLIT by student, stratified on the target, fixed seed
+      70% training, 20% testing, 10% validation
+5. TUNE on the training set only: grid search with cross-validation
+   a. Random Forest: 300 trees, balanced class weights, risk constrained never to rise
+      when an indicator improves; depth, leaf size and features per split searched
+   b. Logistic Regression: standardised inputs, balanced class weights; C searched
+6. TRAIN both on the training set (5-fold cross-validation there is reported as a check)
+7. VALIDATE on the 10%
+   a. calibrate each model's score into an honest chance (Platt scaling)
+   b. choose the flag threshold: the chance between 10% and 50% with the best F1
+   c. choose the model with the higher validation F1; within 0.005, keep Logistic
+      Regression because it is easier to interpret
+8. TEST once on the untouched 20%: accuracy, precision, recall, specificity, F1,
+   ROC AUC, PR AUC, Brier score, confusion matrix, McNemar's test between the models,
+   and what each model costs to train and run (section 1.8)
+9. TEST THE HYPOTHESIS, as section 1.5 frames it
+   a. test accuracy against the majority-class baseline
    b. permutation test: the model's score against its score on shuffled labels
    c. point-biserial correlation of each indicator with the target, with p-values
-   Reject H0 if the permutation p is below 0.05 and every indicator is significant
-11. SAVE the chosen model, its calibration and training ranges (model.joblib) and the
-   full report (metrics.json)
+10. SAVE the model with its calibration, threshold and training ranges, and a report:
+    date, dataset, rows removed, the three part sizes, features, target definition,
+    algorithm and settings, seed, validation results, threshold, test metrics, version
 ```
 
 ### 2.2 Prediction (every request)
 
 ```
-INPUT  ca_score, attendance_rate, previous_gpa, institution_type
+INPUT  ca_score, attendance_rate, previous_gpa, institution_type, and whether the
+       record is for all courses or one course
 1. validate: each figure is a number in range; GPA does not exceed its scale
 2. previous_result = previous_gpa / scale * 100
-3. score  = model.predict_proba([ca_score, attendance_rate, previous_result])
-4. chance = calibrate(score)                      -> honest chance of under-performing
-5. outcome = "At risk of under-performing" if score >= 0.50 else "On track to pass"
-   (this is the decision that precision, recall and F1 measure)
-6. risk    = Low if not flagged; Medium if flagged and chance < 50%; High if chance >= 50%
-7. explain = contribution of each indicator
-      Random Forest: follow the record down every tree and credit each split's change in
-      score to the indicator it splits on, then average over the trees.
-      Logistic Regression: split the change in log-odds between the indicators.
-      The shares are rescaled so starting point + the three shares = the chance shown.
-8. caution = a warning if any figure lies outside the range the model was trained on
-9. advice  = plain-language next steps from the band and the weakest indicators
-             (for example attendance under the 75% examination requirement)
-10. store PREDICTION against the ACADEMIC RECORD, with the model version and who asked
-OUTPUT outcome, risk band, chance, explanation, advice
+3. pick the model for the task (all courses, or one course)
+4. score  = model.predict_proba([ca_score, attendance_rate, previous_result])
+5. chance = calibrate(score)                 -> shown to one decimal place
+6. outcome = "At risk of under-performing" if chance >= the model's threshold,
+             else "On track to pass"
+7. risk    = Low if below the threshold; Medium if flagged and chance < 50%;
+             High if chance >= 50%
+8. explain = contribution of each indicator, rescaled so that
+             starting point + the three shares = the chance shown
+9. attendance warning, separate from the prediction, if attendance is under 75%
+10. caution if any figure lies outside the range the model was trained on
+11. advice  = plain-language next steps from the band and the weakest indicators
+12. store PREDICTION against the ACADEMIC RECORD, with the model version and who asked
+OUTPUT outcome, risk band, chance, explanation, warnings, advice
 ```
 
 ### 2.3 Why these choices
@@ -106,7 +111,7 @@ OUTPUT outcome, risk band, chance, explanation, advice
                  +-----------------+------------------+
                  v                                    v
             DATA TIER                           MODEL ARTEFACTS
-   USER, STUDENT, ACADEMIC RECORD,        model.joblib, metrics.json,
+   USER, STUDENT, ACADEMIC RECORD,        two models and their reports,
    PREDICTION (SQLite, any Django DB)     training dataset (CSV)
 ```
 
@@ -121,10 +126,10 @@ passwords, correct or delete records (the prediction is refreshed), retrain the 
 | Sprint | Write-up | Delivered here |
 |---|---|---|
 | 1 | Clean and explore the data | `ml/dataset.py`, the cleaning step in `ml/pipeline.py`, cleaning report on the Model performance page |
-| 2 | Train and compare the algorithms | Random Forest against Logistic Regression, 80/20 split, 5-fold CV, selection rule, hypothesis test, `metrics.json` |
+| 2 | Train and compare the algorithms | Random Forest against Logistic Regression for both tasks, 70/20/10 split, grid search, validation-based selection, hypothesis test, `metrics.json` |
 | 3 | Database, authentication, data entry | `core/models.py`, sign in and roles, student and record forms, CSV import with row-level errors |
 | 4 | Integrate the model and show results | `services/predictor.py`, record page with gauge, explanation, advice and a what-if panel |
-| 5 | History, admin functions, refinement, testing | History with filters and CSV export, user accounts, record correction with audit trail, retraining, dashboard by zone, 61 automated tests, UAT form |
+| 5 | History, admin functions, refinement, testing | History with filters and CSV export, user accounts, record correction with audit trail, retraining, dashboard by zone, 76 automated tests, UAT form |
 
 ## 5. Tools
 
@@ -147,14 +152,14 @@ passwords, correct or delete records (the prediction is refreshed), retrain the 
 |---|---|
 | Objective: build a model from CA, attendance, previous result | `ml/pipeline.py` |
 | Objective: web application for data entry and prediction | `core/` |
-| Objective: evaluate with accuracy, precision, recall, F1 | Model performance page, `metrics.json` |
+| Objective: evaluate with accuracy, precision, recall, F1 | Model performance page, `metrics_semester.json`, `metrics_course.json` |
 | FR: user authentication | `/login/`, hashed passwords, roles |
 | FR: single and bulk data entry | Record form, `/app/import/` |
 | FR: prediction with risk indication | Record page |
 | FR: prediction history | `/app/history/` |
 | FR: administrative functions | `/app/users/`, record correction and deletion |
 | NFR: usability (TAM) | Plain-language results, visible labels, errors beside fields, mobile layout |
-| NFR: response time | One prediction takes about 25 ms on a single core |
+| NFR: response time | One prediction takes well under 25 ms on a single core |
 | NFR: security | Role checks on every admin view, CSRF, hashed passwords, POST-only sign out, sign-in pause after 5 wrong passwords, formula-safe CSV export |
 | NFR: reliability | Bad CSV rows are reported and skipped, good rows still save |
 | NFR: maintainability | Model, services and views are separate modules; retraining needs no code change |
@@ -164,48 +169,63 @@ passwords, correct or delete records (the prediction is refreshed), retrain the 
 | 3.10 testing | `core/tests/`, Model performance page, `docs/UAT_QUESTIONNAIRE.md` |
 | 1.5 hypothesis | Hypothesis test card on the Model performance page |
 
-## 7. Results on the bundled dataset
+## 7. Results on the bundled datasets
 
-Retrained on 3 December 2026 after the supervisor asked for at least 20,000 rows.
+Retrained on 3 December 2026 with corrected labels, two models and a 70/20/10 split.
 
-24,480 rows in the file; 480 duplicates and 746 incomplete rows removed; 23,254 used
-(18,603 train, 4,651 test); 26.5% under-performed.
+| | All courses together | One course |
+|---|---|---|
+| Rows in file | 24,480 | 48,960 |
+| Duplicates / incomplete removed | 480 / 751 | 960 / 1,590 |
+| Rows used | 23,249 | 46,410 |
+| Training / testing / validation | 16,274 / 4,650 / 2,325 | 32,475 / 9,285 / 4,650 |
+| Under-performed | 15.3% | 21.1% |
+| Deployed | Logistic Regression (C = 0.1) | Logistic Regression (C = 0.01) |
+| Flag threshold from validation | 37% | 32% |
+| Validation F1, LR against RF | 0.866 against 0.832 | 0.707 against 0.693 |
 
-Tuning: grid search with 5-fold cross-validation on the training set. Random Forest, 40
-combinations of max depth (4 to 12), minimum leaf size (5 to 40) and features per split
-(1 or 2); cross-validated F1 ranged only from 0.794 to 0.808. Logistic Regression, 5
-values of C; F1 from 0.798 to 0.800. The simplest setting within one standard error of
-the best was kept: depth 6, leaf 10, 1 feature per split, 300 trees; C = 0.01.
+Test results:
 
-| Model | Accuracy | Precision | Recall | F1 | ROC AUC | CV F1 (5-fold) | Train accuracy |
-|---|---|---|---|---|---|---|---|
-| Random Forest (deployed) | 0.884 | 0.734 | 0.882 | 0.802 | 0.960 | 0.803 ± 0.009 | 0.889 |
-| Logistic Regression | 0.879 | 0.721 | 0.883 | 0.794 | 0.958 | 0.798 ± 0.009 | 0.881 |
+| Task | Model | Accuracy | Precision | Recall | Specificity | F1 | ROC AUC | PR AUC | Brier |
+|---|---|---|---|---|---|---|---|---|---|
+| All courses | Logistic Regression | 0.944 | 0.793 | 0.858 | 0.960 | 0.824 | 0.984 | 0.926 | 0.036 |
+| All courses | Random Forest | 0.944 | 0.804 | 0.838 | 0.963 | 0.820 | 0.979 | 0.902 | 0.041 |
+| One course | Logistic Regression | 0.874 | 0.682 | 0.769 | 0.902 | 0.723 | 0.931 | 0.807 | 0.083 |
+| One course | Random Forest | 0.865 | 0.658 | 0.765 | 0.892 | 0.708 | 0.921 | 0.780 | 0.089 |
 
-Confusion matrix for the Random Forest: 3,024 passes predicted as pass, 394 passes
-flagged, 145 under-performers missed, 1,088 caught. Majority-class baseline: 0.735.
+Majority-class baseline accuracy: 0.848 (all courses), 0.786 (one course).
 
-Is it well trained? Train and test accuracy are half a point apart (no over-fitting), and
-both are 15 points above the baseline (no under-fitting). The learning curve is flat:
-unseen F1 is 0.794 at 250 rows, 0.803 at 2,000 and 0.802 at 14,882. Going from 5,783 to
-23,254 rows therefore changed accuracy by less than half a point. The limit is the data,
-not the training: the simulated semester average includes random variation the three
-indicators cannot see, and a perfect model on this data would score about 90.7% accuracy
-(F1 0.82). The deployed model gives up about two points of accuracy on purpose, because
-balanced class weights trade them for catching 88% of under-performers instead of 79%.
+Confusion matrices for the deployed models. All courses: 3,782 passes left alone, 159
+passes flagged, 101 under-performers missed, 608 caught. One course: 6,581, 715, 459 and
+1,530.
 
-Hypothesis: point-biserial r = -0.630 (CA), -0.557 (attendance), -0.511 (previous
-result), each with p below 0.001. Permutation test: 0.897 on real labels against 0.583
-on shuffled labels, p = 0.0099. H0 is rejected.
+Is it well trained? Training and test accuracy are level for both tasks (0.944 and 0.944;
+0.866 and 0.874), so there is no over-fitting, and both sit well above the baseline. The
+learning curves flatten early: PR AUC on unseen folds is 0.910 at 2,000 rows and 0.914 at
+12,628 for all courses, and 0.781 and 0.786 for one course. More rows no longer add skill.
 
-Indicator importance: CA 52%, attendance 30%, previous result 18%.
+Why Logistic Regression won: the simulated outcome depends on the three indicators in a
+nearly straight-line way, which a linear model captures exactly, while a forest has to
+approximate it in steps. McNemar's test: no significant difference on the all-courses
+test set (74 against 74 discordant records, p = 1.0); Logistic Regression significantly
+better on the one-course test set (290 against 207, p = 0.0002). Real records may well
+behave differently, which is why both are retrained and compared every time.
 
-Model comparison: Random Forest alone was right on 116 test records and Logistic
-Regression alone on 90. McNemar exact p = 0.08, not significant at 0.05. Cost: Random
-Forest 0.9 s to train and 10 ms per prediction; Logistic Regression 0.01 s and 0.1 ms.
+One-course predictions are harder than all-courses ones (F1 0.72 against 0.82) because a
+single examination carries more chance than an average over seven courses.
 
-Calibration: Brier score 0.081 before, 0.070 after. Risk bands on the test set: Low 3,169
-students of whom 5% under-performed, Medium 342 (41%), High 1,140 (83%).
+Risk bands on the test sets (share that actually under-performed). All courses: Low 2.6%
+of 3,883, Medium 35.4% of 82, High 84.5% of 685. One course: Low 6.5% of 7,040, Medium
+45.1% of 670, High 78.0% of 1,575. Brier score after calibration: 0.036 and 0.083.
+
+Hypothesis. All courses: point-biserial r = -0.618 (CA), -0.411 (attendance), -0.619
+(previous result). One course: -0.574, -0.350, -0.528. Every p is below 0.001. Permutation
+test (balanced accuracy): 0.917 on real labels against 0.502 on shuffled labels for all
+courses, 0.830 against 0.501 for one course, p = 0.0099 for both. H0 is rejected.
+
+Indicator importance (share of PR AUC lost when scrambled). All courses: CA 85%,
+attendance 10%, previous result 6%. One course: CA 76%, previous result 14%, attendance
+10%.
 
 ## 8. Where the build differs from the write-up (to reconcile before the defence)
 
@@ -238,13 +258,24 @@ students of whom 5% under-performed, Medium 342 (41%), High 1,140 (83%).
    national case study it needs rewording.
 11. **Calibration and risk bands.** Not in the write-up. Section 3.10.2 should mention
    that the score is calibrated and how the three bands are defined.
-12. **One-course records.** Added at the author's request: a record can cover a single
-   course (name, optional code and units, that course's CA and attendance, previous GPA).
-   ACADEMIC RECORD gains course_title, course_code and course_unit, so Figure 3.2 and
-   section 3.7.2 need a line for it. The model itself is unchanged and was trained on
-   whole-semester outcomes, so say in Chapter Three that course-level results reuse the
-   semester model and list per-course validation as future work.
-13. **Still to do by the author:** run the user acceptance test with real lecturers
+12. **One-course records and a second model.** Added at the author's request: a record
+   can cover a single course (name, optional code and units, that course's CA and
+   attendance, previous GPA). ACADEMIC RECORD gains course_title, course_code and
+   course_unit, so Figure 3.2 and section 3.7.2 need a line for it. One-course records
+   are predicted by their own model, trained on course outcomes.
+13. **Definitions of under-performance.** All courses: final GPA of 1.50 or below. One
+   course: final score below 45%. State both in section 1.9 or 3.5. The 1.50 cut-off is
+   applied on each institution's own scale (4.00 or 5.00); say so, or choose a different
+   cut-off for the 5.00 scale.
+14. **Split.** 70% training, 20% testing, 10% validation, replacing the 80/20 split in
+   section 3.10.2.
+15. **The baseline was deployed.** Logistic Regression scored slightly higher than Random
+   Forest on validation for both tasks, so by the rule in 3.8.4 (accuracy, then
+   interpretability) it is the deployed model. If the supervisor expects Random Forest
+   to be the deployed model, either report this result honestly as a finding, or change
+   the tie rule so Random Forest is kept when the two are close. The all-courses gap is
+   not statistically significant; the one-course gap is.
+16. **Still to do by the author:** run the user acceptance test with real lecturers
    (3.10.3), put the code under Git (3.6), and decide how first-semester students with
    no previous result are handled. See docs/AUDIT.md.
 

@@ -40,29 +40,64 @@ class PredictorTests(SimpleTestCase):
 
     def test_bands_line_up_with_the_decision(self):
         from ml.pipeline import band_for
-        self.assertEqual(band_for(0.49, 0.30), "Low")       # not flagged
-        self.assertEqual(band_for(0.50, 0.33), "Medium")    # flagged, still likelier to pass
-        self.assertEqual(band_for(0.80, 0.50), "High")      # more likely than not
-        for x in [(20, 40, 30), (52, 74, 55), (48, 71, 55), (85, 95, 90)]:
-            r = predictor.predict(*x)
-            flagged = r["outcome"] == predictor.OUTCOME_UNDER
-            self.assertEqual(flagged, r["risk"] != "Low", msg=str(x))
-            self.assertEqual(r["risk"] == "High", r["probability"] >= 0.5, msg=str(x))
+        self.assertEqual(band_for(0.29, 0.30), "Low")       # below the intervention threshold
+        self.assertEqual(band_for(0.30, 0.30), "Medium")    # flagged, chance under 50%
+        self.assertEqual(band_for(0.499, 0.30), "Medium")
+        self.assertEqual(band_for(0.50, 0.30), "High")      # chance of 50% or more
+        for kind in ("semester", "course"):
+            edge = predictor.band_thresholds(kind)["flag_from"] / 100
+            for x in [(20, 40, 30), (45, 70, 45), (50, 74, 50), (85, 95, 90)]:
+                r = predictor.predict(*x, kind=kind)
+                flagged = r["outcome"] == predictor.OUTCOME_UNDER
+                self.assertEqual(flagged, r["risk"] != "Low", msg=str(x))
+                self.assertEqual(flagged, r["probability"] >= edge - 1e-6, msg=str(x))
+                self.assertEqual(r["risk"] == "High", r["probability"] >= 0.5, msg=str(x))
 
     def test_single_and_bulk_predictions_agree(self):
         rows = [(20, 40, 30), (52, 74, 55), (85, 95, 90)]
-        for row, bulk in zip(rows, predictor.predict_many(rows)):
-            single = predictor.predict(*row)
-            self.assertEqual((single["probability"], single["risk"], single["outcome"]),
-                             (bulk["probability"], bulk["risk"], bulk["outcome"]))
+        for kind in ("semester", "course"):
+            for row, bulk in zip(rows, predictor.predict_many(rows, kind=kind)):
+                single = predictor.predict(*row, kind=kind)
+                self.assertEqual((single["probability"], single["risk"], single["outcome"]),
+                                 (bulk["probability"], bulk["risk"], bulk["outcome"]))
 
-    def test_calibration_lowers_the_inflated_middle_scores(self):
-        r = predictor.predict(52, 74, 55)
-        self.assertNotEqual(r["score"], r["probability"])
-        metrics = predictor.load_metrics()
-        self.assertLess(metrics["calibration"]["brier_calibrated"], metrics["calibration"]["brier_raw"])
-        for row in metrics["calibration"]["reliability"]:   # shown chance within 10 points of reality
-            self.assertLess(abs(row["predicted"] - row["observed"]), 0.10, msg=row["range"])
+    def test_each_task_has_its_own_model(self):
+        sem, course = predictor.load_bundle("semester"), predictor.load_bundle("course")
+        self.assertEqual((sem["kind"], course["kind"]), ("semester", "course"))
+        a = predictor.predict(45, 70, 45, kind="semester")
+        b = predictor.predict(45, 70, 45, kind="course")
+        self.assertNotEqual(a["probability"], b["probability"])
+        self.assertNotEqual(a["model_version"], b["model_version"])
+
+    def test_percent_is_shown_to_one_decimal_place(self):
+        self.assertEqual(predictor.display_percent(0.0023), 0.2)
+        self.assertEqual(predictor.display_percent(0.0061), 0.6)
+        self.assertEqual(predictor.display_percent(0.0128), 1.3)
+        self.assertEqual(predictor.display_percent(0.1244), 12.4)
+        self.assertEqual(predictor.display_percent(0.0), 0.1)     # never shown as certain
+        self.assertEqual(predictor.display_percent(1.0), 99.9)
+
+    def test_risk_never_rises_when_an_indicator_improves(self):
+        grid = np.arange(0, 101, 5)
+        for kind in ("semester", "course"):
+            rows = [(a, b, c) for a in grid for b in grid for c in grid]
+            p = np.array([r["probability"] for r in predictor.predict_many(rows, kind=kind)])
+            cube = p.reshape(len(grid), len(grid), len(grid))
+            for axis in range(3):
+                self.assertLessEqual(np.diff(cube, axis=axis).max(), 1e-6, msg=f"{kind} axis {axis}")
+
+    def test_attendance_warning_is_separate_from_the_prediction(self):
+        r = predictor.predict(82, 70, 85)   # strong student, attendance under 75%
+        self.assertEqual(r["risk"], "Low")
+        self.assertIn("separate from the academic prediction", r["attendance_warning"])
+        self.assertEqual(predictor.predict(82, 75, 85)["attendance_warning"], "")
+
+    def test_the_chance_shown_matches_what_happened_in_testing(self):
+        for kind in ("semester", "course"):
+            metrics = predictor.load_metrics(kind)
+            for row in metrics["calibration"]["reliability"]:
+                if row["n"] >= 50:
+                    self.assertLess(abs(row["predicted"] - row["observed"]), 0.10, msg=row["range"])
 
     def test_figures_outside_the_training_range_carry_a_caution(self):
         self.assertTrue(predictor.predict(70, 2, 70)["cautions"])

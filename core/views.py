@@ -49,9 +49,20 @@ def _share(part, whole):
 def landing(request):
     metrics = predictor.load_metrics()
     selected = metrics["models"][metrics["selected"]] if metrics else None
+    course = predictor.load_metrics("course")
+    compare = []
+    if metrics:
+        for name, res in metrics["models"].items():
+            compare.append({"name": name, "short": name.replace("Regression", "Reg."),
+                            "pct": round(res["test"]["accuracy"] * 100, 1),
+                            "selected": name == metrics["selected"]})
     return render(request, "core/landing.html", {
         "metrics": metrics,
         "selected": selected,
+        "compare": compare,
+        "accuracy_pct": round(selected["test"]["accuracy"] * 100, 1) if selected else None,
+        "recall_pct": round(selected["test"]["recall"] * 100, 1) if selected else None,
+        "records_total": (metrics["data"]["rows_used"] + (course["data"]["rows_used"] if course else 0)) if metrics else 0,
         "zones": nigeria.ZONES,
         "state_count": len(nigeria.STATES),
     })
@@ -103,14 +114,15 @@ def api_try(request):
     student is identified, so the public page and the what-if panel share it."""
     try:
         result = predictor.predict(
-            request.GET.get("ca"), request.GET.get("att"), request.GET.get("prev"))
+            request.GET.get("ca"), request.GET.get("att"), request.GET.get("prev"),
+            kind=request.GET.get("kind") or "semester")
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except predictor.ModelNotTrained as exc:
         return JsonResponse({"error": str(exc)}, status=503)
     return JsonResponse({k: result[k] for k in (
-        "percent", "outcome", "risk", "baseline_percent", "factors", "advice", "cautions",
-        "model_name")})
+        "kind", "percent", "outcome", "risk", "baseline_percent", "factors", "advice",
+        "cautions", "attendance_warning", "model_name")})
 
 
 def current_signals(predictions):
@@ -260,17 +272,17 @@ def student_edit(request, pk):
                   _student_form_context(form, "Correct student details", student))
 
 
-def _band_lines():
+def _band_lines(kind="semester"):
     """Band edges for the sparkline (viewBox y = 70 - percent * 0.6)."""
-    if not predictor.model_ready():
+    if not predictor.model_ready(kind):
         return None
-    t = predictor.band_thresholds()
+    t = predictor.band_thresholds(kind)
     return {**t, "flag_y": round(70 - t["flag_from"] * 0.6, 1), "high_y": round(70 - t["high_from"] * 0.6, 1)}
 
 
-def _band_evidence(band):
+def _band_evidence(band, kind="semester"):
     """How students in this band actually turned out on the held-out test set."""
-    metrics = predictor.load_metrics() or {}
+    metrics = predictor.load_metrics(kind) or {}
     for row in metrics.get("calibration", {}).get("bands", []):
         if row["band"] == band and row["observed"] is not None:
             return {"n": row["n"], "pct": round(row["observed"] * 100)}
@@ -376,7 +388,7 @@ def record_edit(request, pk):
         record.corrected_by = request.user
         record.corrected_at = timezone.now()
         record.save()
-        if old and predictor.model_ready():
+        if old and predictor.model_ready(record.kind):
             prediction = record_service.store_prediction(record, request.user)
             # Keep what the system said before the correction, for the audit trail.
             prediction.explanation["superseded"] = superseded
@@ -407,7 +419,8 @@ def record_detail(request, pk):
     record = get_object_or_404(
         AcademicRecord.objects.select_related("student", "entered_by", "corrected_by"), pk=pk)
     prediction = getattr(record, "prediction", None)
-    if prediction and predictor.model_ready():
+    kind = record.kind
+    if prediction and predictor.model_ready(kind):
         prediction = record_service.ensure_explanation(prediction)
     factors = []
     if prediction:
@@ -419,11 +432,14 @@ def record_detail(request, pk):
         "record": record, "student": record.student, "prediction": prediction,
         "factors": factors,
         "advice": prediction.explanation.get("advice", []) if prediction else [],
-        "baseline_pct": round(prediction.explanation.get("baseline", 0) * 100) if prediction else 0,
+        "baseline_pct": round(prediction.explanation.get("baseline", 0) * 100, 1) if prediction else 0,
+        "attendance_warning": predictor.attendance_warning(float(record.attendance_rate)),
+        "kind": kind,
+        "target_definition": pipeline.KINDS[kind]["target"],
         "cautions": prediction.explanation.get("cautions", []) if prediction else [],
         "superseded": prediction.explanation.get("superseded") if prediction else None,
-        "evidence": _band_evidence(prediction.risk_category) if prediction else None,
-        "thresholds": predictor.band_thresholds() if predictor.model_ready() else None,
+        "evidence": _band_evidence(prediction.risk_category, kind) if prediction else None,
+        "thresholds": predictor.band_thresholds(kind) if predictor.model_ready(kind) else None,
         "requirement": nigeria.ATTENDANCE_REQUIREMENT,
         "gauge_offset": round(251.3 * (1 - prediction.probability), 1) if prediction else 251.3,
     })
@@ -563,69 +579,95 @@ def _matrix(conf):
     ], total
 
 
+METRIC_NAMES = [
+    ("accuracy", "Accuracy", "Share of all predictions that were right."),
+    ("precision", "Precision", "Of the students flagged, the share who really under-performed."),
+    ("recall", "Recall", "Of the students who under-performed, the share the model caught."),
+    ("specificity", "Specificity", "Of the students who passed, the share correctly left alone."),
+    ("f1", "F1-score", "Balance of precision and recall."),
+    ("roc_auc", "ROC AUC", "How well the two groups are separated across all thresholds."),
+    ("pr_auc", "PR AUC", "The same, focused on the smaller under-performing group."),
+]
+
+
+def _report(kind):
+    """Shape one model's training report for the page."""
+    metrics = predictor.load_metrics(kind)
+    if not metrics:
+        return None, []
+    pct = lambda v: round(v * 100, 1)
+    models = []
+    for name, res in metrics["models"].items():
+        cells, total = _matrix(res["confusion"])
+        for c in cells:
+            c["pct"] = round(c["n"] / total * 100, 1)
+        models.append({
+            "name": name, "selected": name == metrics["selected"],
+            "rows": [{"label": label, "hint": hint, "test": pct(res["test"][key]),
+                      "validation": pct(res["validation"][key]), "train": pct(res["train"][key])}
+                     for key, label, hint in METRIC_NAMES],
+            "brier": res["test"]["brier"],
+            "threshold_pct": round(res["threshold"] * 100),
+            "cv_f1": {"mean": pct(res["cv"]["f1"]["mean"]), "std": pct(res["cv"]["f1"]["std"])},
+            "cells": cells,
+            "timing": res.get("timing"),
+            "test": {k: pct(v) for k, v in res["test"].items()},
+            "train": {k: pct(v) for k, v in res["train"].items()},
+            "settings": ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in res["params"].items()),
+        })
+    models.sort(key=lambda m: not m["selected"])
+    for item in metrics["importance"]:
+        item["pct"] = round(item["share"] * 100)
+    for t in metrics["hypothesis"]["indicators"]:
+        t["p_text"] = "< 0.001" if t["p_value"] < 0.001 else f"{t['p_value']:.3f}"
+    data = metrics["data"]
+    metrics["baseline_pct"] = pct(metrics["baseline"]["accuracy"])
+    metrics["threshold_pct"] = round(metrics["threshold"] * 100)
+    data["under_pct"] = pct(data["under_perform_share"])
+    data["parts"] = [
+        {"name": "Training", "rows": data["train_rows"], "pct": pct(data["split_shares"]["train"]),
+         "under": pct(data["under_share"]["train"]), "use": "Teaches the models and tunes their settings"},
+        {"name": "Validation", "rows": data["validation_rows"], "pct": pct(data["split_shares"]["validation"]),
+         "under": pct(data["under_share"]["validation"]), "use": "Calibrates, sets the threshold, chooses the model"},
+        {"name": "Testing", "rows": data["test_rows"], "pct": pct(data["split_shares"]["test"]),
+         "under": pct(data["under_share"]["test"]), "use": "Final figures only, never used to choose anything"},
+    ]
+    perm = metrics["hypothesis"]["permutation"]
+    perm["score_pct"], perm["shuffled_pct"] = pct(perm["score"]), pct(perm["shuffled_mean"])
+    curve = metrics.get("learning_curve") or []
+    for i, row in enumerate(curve):  # points for a 300 x 120 chart, PR AUC from 50% to 100%
+        row["train_pct"], row["cv_pct"] = pct(row["train"]), pct(row["cv"])
+        row["x"] = round(34 + 256 * i / max(len(curve) - 1, 1), 1)
+        row["y_train"] = round(100 - (max(row["train_pct"], 50) - 50) / 50 * 90, 1)
+        row["y_cv"] = round(100 - (max(row["cv_pct"], 50) - 50) / 50 * 90, 1)
+    metrics["curve_train"] = " ".join(f"{r['x']},{r['y_train']}" for r in curve)
+    metrics["curve_cv"] = " ".join(f"{r['x']},{r['y_cv']}" for r in curve)
+    tuning = []
+    for name, t in (metrics.get("tuning") or {}).items():
+        tuning.append({"name": name, "combinations": t["combinations"],
+                       "settings": ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in t["chosen_params"].items()),
+                       "worst_pct": pct(t["worst_cv_score"]), "best_pct": pct(t["best_cv_score"])})
+    metrics["tuning_rows"] = tuning
+    cal = metrics["calibration"]
+    cal["flag_pct"], cal["high_pct"] = round(cal["flag_from"] * 100), round(cal["high_from"] * 100)
+    for row in cal["reliability"]:
+        row["predicted_pct"], row["observed_pct"] = pct(row["predicted"]), pct(row["observed"])
+    for row in cal["bands"]:
+        row["observed_pct"] = None if row["observed"] is None else pct(row["observed"])
+    return metrics, models
+
+
 @login_required
 def model_report(request):
-    metrics = predictor.load_metrics()
-    form = TrainingUploadForm()
-    models = []
-    if metrics:
-        for name, res in metrics["models"].items():
-            cells, total = _matrix(res["confusion"])
-            for c in cells:
-                c["pct"] = round(c["n"] / total * 100, 1)
-            models.append({
-                "name": name, "selected": name == metrics["selected"],
-                "test": {k: round(v * 100, 1) for k, v in res["test"].items()},
-                "cv": {k: {"mean": round(v["mean"] * 100, 1), "std": round(v["std"] * 100, 1),
-                           "folds": [round(f * 100, 1) for f in v["folds"]]}
-                       for k, v in res["cv"].items()},
-                "cells": cells,
-                "timing": res.get("timing"),
-                "train": {k: round(v * 100, 1) for k, v in res.get("train", {}).items()},
-                "params": res.get("params"),
-            })
-        models.sort(key=lambda m: not m["selected"])
-        for item in metrics["importance"]:
-            item["pct"] = round(item["share"] * 100)
-        for t in metrics["hypothesis"]["indicators"]:
-            t["p_text"] = "< 0.001" if t["p_value"] < 0.001 else f"{t['p_value']:.3f}"
-        metrics["baseline_pct"] = round(metrics["baseline"]["accuracy"] * 100, 1)
-        metrics["data"]["under_pct"] = round(metrics["data"]["under_perform_share"] * 100, 1)
-        perm = metrics["hypothesis"]["permutation"]
-        perm["score_pct"] = round(perm["score"] * 100, 1)
-        perm["shuffled_pct"] = round(perm["shuffled_mean"] * 100, 1)
-        curve = metrics.get("learning_curve") or []
-        for row in curve:
-            row["train_pct"] = round(row["train_f1"] * 100, 1)
-            row["cv_pct"] = round(row["cv_f1"] * 100, 1)
-        if curve:  # polyline points for a 300 x 120 chart, F1 from 70% to 100%
-            for i, row in enumerate(curve):
-                row["x"] = round(34 + 256 * i / max(len(curve) - 1, 1), 1)
-                row["y_train"] = round(100 - (row["train_pct"] - 70) / 30 * 90, 1)
-                row["y_cv"] = round(100 - (row["cv_pct"] - 70) / 30 * 90, 1)
-            metrics["curve_train"] = " ".join(f"{r['x']},{r['y_train']}" for r in curve)
-            metrics["curve_cv"] = " ".join(f"{r['x']},{r['y_cv']}" for r in curve)
-        for name, t in (metrics.get("tuning") or {}).items():
-            t["name"] = name
-            t["chosen_pct"] = round(t["chosen_cv_f1"] * 100, 1)
-            t["best_pct"] = round(t["best_cv_f1"] * 100, 1)
-            t["worst_pct"] = round(t["worst_cv_f1"] * 100, 1)
-            t["settings"] = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in t["chosen_params"].items())
-        metrics["tuning_rows"] = list((metrics.get("tuning") or {}).values())
-        cal = metrics.get("calibration")
-        if cal:
-            cal["flag_pct"] = round(cal["flag_from"] * 100)
-            cal["high_pct"] = round(cal["high_from"] * 100)
-            for row in cal["reliability"]:
-                row["predicted_pct"] = round(row["predicted"] * 100)
-                row["observed_pct"] = round(row["observed"] * 100)
-            for row in cal["bands"]:
-                row["share_pct"] = round(row["share"] * 100)
-                row["observed_pct"] = None if row["observed"] is None else round(row["observed"] * 100)
+    kind = request.GET.get("kind")
+    if kind not in pipeline.KINDS:
+        kind = pipeline.SEMESTER
+    metrics, models = _report(kind)
     return render(request, "core/model.html", {
-        "metrics": metrics, "models": models, "form": form,
-        "metric_names": [("accuracy", "Accuracy"), ("precision", "Precision"),
-                         ("recall", "Recall"), ("f1", "F1-score"), ("roc_auc", "ROC AUC")],
+        "metrics": metrics, "models": models, "form": TrainingUploadForm(initial={"kind": kind}),
+        "kind": kind,
+        "kinds": [{"key": k, "label": v["label"], "target": v["target"]} for k, v in pipeline.KINDS.items()],
+        "definition": pipeline.KINDS[kind],
     })
 
 
@@ -634,14 +676,16 @@ def model_report(request):
 def model_retrain(request):
     form = TrainingUploadForm(request.POST, request.FILES)
     if not form.is_valid():
-        messages.error(request, "Choose a CSV file, or leave the field empty.")
+        messages.error(request, "Choose which model to retrain and, if you have one, a CSV file.")
         return redirect("model_report")
+    kind = form.cleaned_data["kind"]
     upload = form.cleaned_data.get("file")
+    back = f"{reverse('model_report')}?kind={kind}"
     # Retraining from the browser reuses the tuned settings of the deployed
     # model. The full grid search runs from the command line (train_model).
     quick = {"tune_models": False, "params": {}}
-    if predictor.model_ready():
-        quick["params"] = predictor.load_bundle().get("params") or {}
+    if predictor.model_ready(kind):
+        quick["params"] = predictor.load_bundle(kind).get("params") or {}
     try:
         if upload:
             with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
@@ -649,25 +693,22 @@ def model_retrain(request):
                     tmp.write(chunk)
                 tmp_path = Path(tmp.name)
             try:
-                metrics = pipeline.train(tmp_path, permutations=30, **quick)
+                metrics = pipeline.train(kind, tmp_path, permutations=30, **quick)
                 # Only a file that trained successfully replaces the dataset.
-                pipeline.DATA_PATH.write_bytes(tmp_path.read_bytes())
+                pipeline.data_path(kind).write_bytes(tmp_path.read_bytes())
             finally:
                 tmp_path.unlink(missing_ok=True)
         else:
-            metrics = pipeline.train(permutations=30, **quick)
+            metrics = pipeline.train(kind, permutations=30, **quick)
     except pipeline.DatasetError as exc:
         messages.error(request, f"The model was not retrained. {exc}")
-        return redirect("model_report")
+        return redirect(back)
     acc = metrics["models"][metrics["selected"]]["test"]["accuracy"] * 100
     messages.success(
-        request, f"Retrained on {metrics['data']['rows_used']:,} records. "
-                 f"{metrics['selected']} is deployed at {acc:.1f}% test accuracy. "
-                 "Existing predictions keep the model version they were made with.")
-    return redirect("model_report")
+        request, f"Retrained the '{metrics['kind_label']}' model on {metrics['data']['rows_used']:,} "
+                 f"records. {metrics['selected']} is deployed at {acc:.1f}% test accuracy.")
+    return redirect(back)
 
-
-# ---------------------------------------------------------------- users
 
 @admin_required
 def user_list(request):

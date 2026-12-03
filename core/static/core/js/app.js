@@ -124,7 +124,7 @@
     };
 
     const render = (data) => {
-      tween(out("percent"), data.percent, { from: shown, duration: 450 });
+      tween(out("percent"), data.percent, { from: shown, duration: 450, decimals: 1 });
       shown = data.percent;
       readout.dataset.risk = data.risk.toLowerCase();
       const badge = out("badge");
@@ -153,7 +153,7 @@
       if (controller) controller.abort();
       controller = new AbortController();
       const prev = (parseFloat(inputs.gpa.value) / scale) * 100;
-      const url = `${root.dataset.url}?ca=${inputs.ca.value}&att=${inputs.att.value}&prev=${prev.toFixed(2)}`;
+      const url = `${root.dataset.url}?ca=${inputs.ca.value}&att=${inputs.att.value}&prev=${prev.toFixed(2)}&kind=${root.dataset.kind || "semester"}`;
       root.classList.add("is-loading");
       fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } })
         .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
@@ -172,6 +172,9 @@
     const schedule = () => { paint(); clearTimeout(timer); timer = setTimeout(request, 140); };
 
     Object.values(inputs).forEach((inp) => inp.addEventListener("input", schedule));
+    $$('input[name="demo-kind"]', root).forEach((radio) =>
+      radio.addEventListener("change", () => { root.dataset.kind = radio.value; schedule(); })
+    );
     $$('input[name="demo-scale"]', root).forEach((radio) =>
       radio.addEventListener("change", () => {
         const share = parseFloat(inputs.gpa.value) / scale;

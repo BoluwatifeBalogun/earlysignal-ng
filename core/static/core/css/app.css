@@ -567,3 +567,16 @@ body.landing { background: var(--white); overflow-x: hidden; }
 .curve-key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .82rem; color: var(--muted); margin: 0 0 14px; }
 .curve-key span::before { content: ""; display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--green-600); }
 .curve-key .key-train::before { border-top: 2px dashed var(--line-2); }
+
+/* model page: which model, and the 70/20/10 split */
+.kind-switch { max-width: 420px; }
+.kind-switch a { flex: 1; text-decoration: none; color: var(--muted); }
+.kind-switch a span { display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; border-radius: 999px; font-weight: 600; font-size: .92rem; }
+.kind-switch a.is-on span { background: #fff; color: var(--green-700); box-shadow: 0 1px 3px rgba(10, 51, 35, .14); }
+.splitbar { display: flex; gap: 3px; border-radius: 10px; overflow: hidden; font-size: .82rem; }
+.splitbar span { padding: 10px 10px; color: #fff; white-space: nowrap; min-width: 128px; }
+.splitbar b { font-weight: 700; }
+.split-training { background: var(--green-700); }
+.split-testing { background: var(--green-500); }
+.split-validation { background: #0A3323; }
+@media (max-width: 520px) { .splitbar b { display: block; } .splitbar span { padding: 8px; min-width: 84px; } }
