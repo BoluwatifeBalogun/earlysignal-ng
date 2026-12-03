@@ -39,7 +39,7 @@ If the model fails to load after installing different library versions, rebuild 
 | Command | What it does |
 |---|---|
 | `python manage.py bootstrap` | Migrate, train the model if none exists, seed demo data |
-| `python manage.py train_model` | Clean the dataset, train Random Forest and Logistic Regression, evaluate, deploy the better one |
+| `python manage.py train_model` | Clean the dataset, tune and train Random Forest and Logistic Regression, evaluate, deploy the better one (2 to 3 minutes) |
 | `python manage.py train_model --data path/to/file.csv` | Train on your own labelled records |
 | `python manage.py seed_demo` | Add the demo accounts and 280 demo students |
 | `python manage.py test` | Run the 61 unit and integration tests |
@@ -94,23 +94,31 @@ records with a per-course outcome and retrain.
   deployed. On a near tie (within 0.005) the simpler Logistic Regression is kept.
 - The model's score is calibrated (Platt scaling) so the chance shown matches how often
   students with that score really under-performed in testing.
-- Risk bands: low means not flagged (chance under about 33%). Medium means flagged as
-  at risk but still more likely to pass than not (33% to 50%). High means more likely
-  than not to under-perform (50% or more). In testing, 4%, 33% and 83% of the students
+- Risk bands: low means not flagged (chance under about 26%). Medium means flagged as
+  at risk but still more likely to pass than not (26% to 50%). High means more likely
+  than not to under-perform (50% or more). In testing, 5%, 41% and 83% of the students
   in those bands went on to under-perform.
 
-Current results on 1,157 held-out records:
+- Both models are tuned by grid search (40 Random Forest settings, 5 Logistic Regression
+  settings), each scored by 5-fold cross-validation on the training set only.
+
+Current results on 4,651 held-out records (23,254 used: 18,603 train, 4,651 test):
 
 | Model | Accuracy | Precision | Recall | F1 | ROC AUC |
 |---|---|---|---|---|---|
-| Random Forest (deployed) | 88.7% | 74.1% | 89.1% | 80.9% | 96.1% |
-| Logistic Regression | 88.2% | 73.0% | 89.1% | 80.2% | 95.8% |
+| Random Forest (deployed) | 88.4% | 73.4% | 88.2% | 80.2% | 96.0% |
+| Logistic Regression | 87.9% | 72.1% | 88.3% | 79.4% | 95.8% |
 
-Predicting "pass" for everyone would score 73.0%.
+Predicting "pass" for everyone would score 73.5%.
+
+Training accuracy is 88.9% against 88.4% on unseen records, so the model is neither
+memorising nor under-learning. The learning curve is flat from about 2,000 rows: more
+rows do not raise accuracy. On data generated this way the best any model could score is
+about 90.7%, because part of each student's result is random by design.
 
 ## The data is synthetic
 
-No real student records were available, so `ml/dataset.py` generates 6,000 records
+No real student records were available, so `ml/dataset.py` generates 24,000 records
 shaped by Nigerian assessment rules (the 75% attendance requirement, NBTE and NUC GPA
 scales), plus deliberate duplicates and gaps so the cleaning step has work to do. The
 figures above describe how well the method works on that data. They are not evidence
@@ -149,4 +157,4 @@ each deploy, so point `DATABASES` at PostgreSQL for anything that has to last. W
   family). The write-up scopes the system to these three on purpose.
 - The explanation shows what moved the model's estimate. It does not prove cause.
 - The gap between Random Forest and Logistic Regression is not statistically
-  significant on this data (McNemar p = 0.46). See docs/AUDIT.md before the defence.
+  significant on this data (McNemar p = 0.08). See docs/AUDIT.md before the defence.

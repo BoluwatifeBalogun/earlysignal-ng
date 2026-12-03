@@ -34,8 +34,10 @@ case study set to Nigeria as a whole.
 3. LABEL   target = 1 if outcome is "Under-perform" (semester average below 50), else 0
 4. SPLIT   80% train, 20% test, stratified on the target, fixed seed
 5. TRAIN two candidates on the training part
-   a. Random Forest: 300 trees, max depth 8, min 5 records per leaf, balanced class weights
-   b. Logistic Regression: standardised inputs, balanced class weights
+   a. Random Forest: 300 trees, balanced class weights; depth, leaf size and features
+      per split chosen by grid search
+   b. Logistic Regression: standardised inputs, balanced class weights; C chosen by
+      grid search
 6. VALIDATE each with 5-fold stratified cross-validation on the training part
 7. TEST each on the held-out 20%: accuracy, precision, recall, F1, ROC AUC, confusion matrix
 8. SELECT the model with the higher cross-validated F1 on the under-perform class.
@@ -164,35 +166,46 @@ passwords, correct or delete records (the prediction is refreshed), retrain the 
 
 ## 7. Results on the bundled dataset
 
-6,120 rows in the file; 120 duplicates and 217 incomplete rows removed; 5,783 used
-(4,626 train, 1,157 test); 26.9% under-performed.
+Retrained on 3 December 2026 after the supervisor asked for at least 20,000 rows.
 
-| Model | Accuracy | Precision | Recall | F1 | ROC AUC | CV F1 (5-fold) |
-|---|---|---|---|---|---|---|
-| Random Forest (deployed) | 0.887 | 0.741 | 0.891 | 0.809 | 0.961 | 0.817 ± 0.014 |
-| Logistic Regression | 0.882 | 0.730 | 0.891 | 0.802 | 0.958 | 0.809 ± 0.017 |
+24,480 rows in the file; 480 duplicates and 746 incomplete rows removed; 23,254 used
+(18,603 train, 4,651 test); 26.5% under-performed.
 
-Confusion matrix for the Random Forest: 748 passes predicted as pass, 97 passes flagged,
-34 under-performers missed, 278 under-performers caught. Majority-class baseline: 0.730.
+Tuning: grid search with 5-fold cross-validation on the training set. Random Forest, 40
+combinations of max depth (4 to 12), minimum leaf size (5 to 40) and features per split
+(1 or 2); cross-validated F1 ranged only from 0.794 to 0.808. Logistic Regression, 5
+values of C; F1 from 0.798 to 0.800. The simplest setting within one standard error of
+the best was kept: depth 6, leaf 10, 1 feature per split, 300 trees; C = 0.01.
 
-Hypothesis: point-biserial r = -0.647 (CA), -0.547 (attendance), -0.503 (previous
-result), each with p below 0.001. Permutation test: 0.897 on real labels against 0.603
+| Model | Accuracy | Precision | Recall | F1 | ROC AUC | CV F1 (5-fold) | Train accuracy |
+|---|---|---|---|---|---|---|---|
+| Random Forest (deployed) | 0.884 | 0.734 | 0.882 | 0.802 | 0.960 | 0.803 ± 0.009 | 0.889 |
+| Logistic Regression | 0.879 | 0.721 | 0.883 | 0.794 | 0.958 | 0.798 ± 0.009 | 0.881 |
+
+Confusion matrix for the Random Forest: 3,024 passes predicted as pass, 394 passes
+flagged, 145 under-performers missed, 1,088 caught. Majority-class baseline: 0.735.
+
+Is it well trained? Train and test accuracy are half a point apart (no over-fitting), and
+both are 15 points above the baseline (no under-fitting). The learning curve is flat:
+unseen F1 is 0.794 at 250 rows, 0.803 at 2,000 and 0.802 at 14,882. Going from 5,783 to
+23,254 rows therefore changed accuracy by less than half a point. The limit is the data,
+not the training: the simulated semester average includes random variation the three
+indicators cannot see, and a perfect model on this data would score about 90.7% accuracy
+(F1 0.82). The deployed model gives up about two points of accuracy on purpose, because
+balanced class weights trade them for catching 88% of under-performers instead of 79%.
+
+Hypothesis: point-biserial r = -0.630 (CA), -0.557 (attendance), -0.511 (previous
+result), each with p below 0.001. Permutation test: 0.897 on real labels against 0.583
 on shuffled labels, p = 0.0099. H0 is rejected.
 
-Indicator importance (share of F1 lost when scrambled): CA 60%, attendance 26%,
-previous result 14%.
+Indicator importance: CA 52%, attendance 30%, previous result 18%.
 
-Model comparison: on the 1,157 test records Random Forest alone was right 26 times and
-Logistic Regression alone 20 times. McNemar exact p = 0.46, so the gap is not
-statistically significant. Cost: Random Forest about 0.9 s to train and 17 ms per
-prediction; Logistic Regression about 0.01 s and 0.3 ms.
+Model comparison: Random Forest alone was right on 116 test records and Logistic
+Regression alone on 90. McNemar exact p = 0.08, not significant at 0.05. Cost: Random
+Forest 0.9 s to train and 10 ms per prediction; Logistic Regression 0.01 s and 0.1 ms.
 
-Calibration: Brier score 0.077 before, 0.069 after. Risk bands on the test set: Low 782
-students of whom 4% under-performed, Medium 66 (33%), High 309 (83%).
-
-The gap between the two models is small (0.008 in cross-validated F1). That is worth
-saying plainly in Chapter Four: on three well-behaved indicators a linear model does
-nearly as well as a forest.
+Calibration: Brier score 0.081 before, 0.070 after. Risk bands on the test set: Low 3,169
+students of whom 5% under-performed, Medium 342 (41%), High 1,140 (83%).
 
 ## 8. Where the build differs from the write-up (to reconcile before the defence)
 

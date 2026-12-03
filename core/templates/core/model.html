@@ -34,6 +34,46 @@
   </div>
 
 
+  {% if metrics.learning_curve %}
+  <div class="grid grid-2">
+    <section class="card" aria-labelledby="h-fit">
+      <div class="card-head"><h2 id="h-fit">Is the model well trained?</h2><p>Training score against unseen score</p></div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th scope="col">Model</th><th scope="col" class="right">Accuracy, train / test</th><th scope="col" class="right">F1, train / test</th></tr></thead>
+        <tbody>{% for m in models %}<tr><td>{{ m.name }}</td><td class="right num">{{ m.train.accuracy }}% / {{ m.test.accuracy }}%</td><td class="right num">{{ m.train.f1 }}% / {{ m.test.f1 }}%</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="help" style="margin-top:12px">A model that had memorised its training data would score far higher on it than on unseen records. A model that had learned too little would score poorly on both. Scores this close mean neither is happening.</p>
+      {% if metrics.tuning_rows %}
+      <h3 style="font-size:1rem;margin:20px 0 10px">Settings chosen by grid search</h3>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th scope="col">Model</th><th scope="col" class="right">Tried</th><th scope="col">Chosen</th><th scope="col" class="right">F1 range</th></tr></thead>
+        <tbody>{% for t in metrics.tuning_rows %}<tr><td>{{ t.name }}</td><td class="right num">{{ t.combinations }}</td><td>{{ t.settings }}</td><td class="right num">{{ t.worst_pct }} to {{ t.best_pct }}%</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="help" style="margin-top:12px">Every combination was scored by 5-fold cross-validation on the training records only. Of the settings within one standard error of the best, the simplest was kept.</p>
+      {% endif %}
+    </section>
+    <section class="card" aria-labelledby="h-curve">
+      <div class="card-head"><h2 id="h-curve">Would more data help?</h2><p>Learning curve, {{ metrics.selected }}</p></div>
+      <svg class="curve" viewBox="0 0 300 124" role="img" aria-label="Learning curve. F1 on unseen folds: {% for r in metrics.learning_curve %}{{ r.rows|intcomma }} rows {{ r.cv_pct }} percent{% if not forloop.last %}, {% endif %}{% endfor %}">
+        <line class="axis" x1="34" x2="290" y1="100" y2="100"/><line class="axis" x1="34" x2="34" y1="10" y2="100"/>
+        <text x="28" y="14" text-anchor="end">100%</text><text x="28" y="59" text-anchor="end">85%</text><text x="28" y="103" text-anchor="end">70%</text>
+        <line class="grid-line" x1="34" x2="290" y1="55" y2="55"/>
+        <polyline class="curve-train" points="{{ metrics.curve_train }}"/>
+        <polyline class="curve-cv" points="{{ metrics.curve_cv }}"/>
+        {% for r in metrics.learning_curve %}<circle class="curve-cv-pt" cx="{{ r.x }}" cy="{{ r.y_cv }}" r="3"/>{% endfor %}
+        <text x="34" y="118" text-anchor="start">{{ metrics.learning_curve.0.rows|intcomma }} rows</text>
+        <text x="290" y="118" text-anchor="end">{% with last=metrics.learning_curve|last %}{{ last.rows|intcomma }} rows{% endwith %}</text>
+      </svg>
+      <p class="curve-key"><span class="key-cv">F1 on unseen folds</span><span class="key-train">F1 on the training slice</span></p>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th scope="col">Training rows</th><th scope="col" class="right">Training F1</th><th scope="col" class="right">Unseen F1</th></tr></thead>
+        <tbody>{% for r in metrics.learning_curve %}<tr><td class="num">{{ r.rows|intcomma }}</td><td class="right num">{{ r.train_pct }}%</td><td class="right num">{{ r.cv_pct }}%</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="help" style="margin-top:12px">When the unseen score stops rising, extra rows no longer add accuracy: what remains is the part of a student's result that these three indicators cannot explain.</p>
+    </section>
+  </div>
+  {% endif %}
+
   {% if metrics.calibration %}
   <div class="grid grid-2">
     <section class="card" aria-labelledby="h-bands">

@@ -50,7 +50,7 @@ class CleaningTests(SimpleTestCase):
             pipeline.clean(self.raw.head(50))
 
     def test_training_beats_the_majority_baseline(self):
-        metrics = pipeline.train(permutations=10, save=False, data_path=self._small())
+        metrics = pipeline.train(permutations=10, save=False, data_path=self._small(), tune_models=False)
         best = metrics["models"][metrics["selected"]]["test"]
         majority = max(metrics["data"]["under_perform_share"], 1 - metrics["data"]["under_perform_share"])
         self.assertGreater(best["accuracy"], majority)

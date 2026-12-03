@@ -11,7 +11,7 @@ class Command(BaseCommand):
         parser.add_argument("--permutations", type=int, default=100)
 
     def handle(self, *args, **opts):
-        self.stdout.write("Training. This takes about half a minute...")
+        self.stdout.write("Tuning and training. This takes two to three minutes on 20,000 rows...")
         try:
             m = pipeline.train(opts["data"], permutations=opts["permutations"])
         except pipeline.DatasetError as exc:

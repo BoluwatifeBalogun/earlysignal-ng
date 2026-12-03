@@ -554,3 +554,16 @@ body.landing { background: var(--white); overflow-x: hidden; }
 .course-bars .risk-low .course-bars-track span { background: var(--green-500); }
 .course-bars-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .85rem; }
 [hidden] { display: none !important; }
+
+/* learning curve */
+.curve { width: 100%; height: auto; margin-bottom: 4px; }
+.curve text { font-size: 8px; fill: var(--muted); font-family: var(--font-text); }
+.curve .axis { stroke: var(--line-2); stroke-width: 1; }
+.curve .grid-line { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
+.curve polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve-train { stroke: var(--line-2); stroke-dasharray: 4 3; }
+.curve-cv { stroke: var(--green-600); }
+.curve-cv-pt { fill: #fff; stroke: var(--green-600); stroke-width: 2; }
+.curve-key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .82rem; color: var(--muted); margin: 0 0 14px; }
+.curve-key span::before { content: ""; display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--green-600); }
+.curve-key .key-train::before { border-top: 2px dashed var(--line-2); }

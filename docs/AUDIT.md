@@ -6,6 +6,10 @@ three parts: a line-by-line check of the build against every objective, requirem
 design decision in the write-up; a validity check of the model beyond its headline
 metrics; and a field scenario run in a real browser.
 
+> Note, 3 December 2026: the model has since been retrained on 23,254 records with a
+> grid search. The figures in this audit describe the earlier 5,783-record model. Current
+> figures are in PLAN.md section 7 and on the Model performance page.
+
 ## 1. Verdict
 
 The build does what Chapter Three specifies. All six functional requirements work, the

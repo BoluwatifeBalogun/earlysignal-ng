@@ -581,6 +581,8 @@ def model_report(request):
                        for k, v in res["cv"].items()},
                 "cells": cells,
                 "timing": res.get("timing"),
+                "train": {k: round(v * 100, 1) for k, v in res.get("train", {}).items()},
+                "params": res.get("params"),
             })
         models.sort(key=lambda m: not m["selected"])
         for item in metrics["importance"]:
@@ -592,6 +594,24 @@ def model_report(request):
         perm = metrics["hypothesis"]["permutation"]
         perm["score_pct"] = round(perm["score"] * 100, 1)
         perm["shuffled_pct"] = round(perm["shuffled_mean"] * 100, 1)
+        curve = metrics.get("learning_curve") or []
+        for row in curve:
+            row["train_pct"] = round(row["train_f1"] * 100, 1)
+            row["cv_pct"] = round(row["cv_f1"] * 100, 1)
+        if curve:  # polyline points for a 300 x 120 chart, F1 from 70% to 100%
+            for i, row in enumerate(curve):
+                row["x"] = round(34 + 256 * i / max(len(curve) - 1, 1), 1)
+                row["y_train"] = round(100 - (row["train_pct"] - 70) / 30 * 90, 1)
+                row["y_cv"] = round(100 - (row["cv_pct"] - 70) / 30 * 90, 1)
+            metrics["curve_train"] = " ".join(f"{r['x']},{r['y_train']}" for r in curve)
+            metrics["curve_cv"] = " ".join(f"{r['x']},{r['y_cv']}" for r in curve)
+        for name, t in (metrics.get("tuning") or {}).items():
+            t["name"] = name
+            t["chosen_pct"] = round(t["chosen_cv_f1"] * 100, 1)
+            t["best_pct"] = round(t["best_cv_f1"] * 100, 1)
+            t["worst_pct"] = round(t["worst_cv_f1"] * 100, 1)
+            t["settings"] = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in t["chosen_params"].items())
+        metrics["tuning_rows"] = list((metrics.get("tuning") or {}).values())
         cal = metrics.get("calibration")
         if cal:
             cal["flag_pct"] = round(cal["flag_from"] * 100)
@@ -617,6 +637,11 @@ def model_retrain(request):
         messages.error(request, "Choose a CSV file, or leave the field empty.")
         return redirect("model_report")
     upload = form.cleaned_data.get("file")
+    # Retraining from the browser reuses the tuned settings of the deployed
+    # model. The full grid search runs from the command line (train_model).
+    quick = {"tune_models": False, "params": {}}
+    if predictor.model_ready():
+        quick["params"] = predictor.load_bundle().get("params") or {}
     try:
         if upload:
             with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
@@ -624,13 +649,13 @@ def model_retrain(request):
                     tmp.write(chunk)
                 tmp_path = Path(tmp.name)
             try:
-                metrics = pipeline.train(tmp_path, permutations=30)
+                metrics = pipeline.train(tmp_path, permutations=30, **quick)
                 # Only a file that trained successfully replaces the dataset.
                 pipeline.DATA_PATH.write_bytes(tmp_path.read_bytes())
             finally:
                 tmp_path.unlink(missing_ok=True)
         else:
-            metrics = pipeline.train(permutations=30)
+            metrics = pipeline.train(permutations=30, **quick)
     except pipeline.DatasetError as exc:
         messages.error(request, f"The model was not retrained. {exc}")
         return redirect("model_report")

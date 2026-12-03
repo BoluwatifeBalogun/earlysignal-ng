@@ -27,7 +27,7 @@ OUTCOME_UNDER = "Under-perform"
 PASS_MARK = 50  # semester average below this counts as under-performing
 
 
-def generate(n: int = 6000, seed: int = 2026) -> pd.DataFrame:
+def generate(n: int = 24000, seed: int = 2026) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
 
     inst_idx = rng.integers(0, len(nigeria.INSTITUTIONS), n)

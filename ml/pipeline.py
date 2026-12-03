@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import sklearn
 from scipy import stats
+from sklearn.base import clone
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.inspection import permutation_importance
@@ -38,9 +39,11 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import (
+    GridSearchCV,
     StratifiedKFold,
     cross_val_predict,
     cross_validate,
+    learning_curve,
     permutation_test_score,
     train_test_split,
 )
@@ -178,23 +181,96 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return df, summary
 
 
-def _candidates() -> dict:
+DEFAULT_PARAMS = {
+    RF_NAME: {"n_estimators": 300, "max_depth": 8, "min_samples_leaf": 5, "max_features": "sqrt"},
+    LR_NAME: {"C": 1.0},
+}
+# Hyperparameter search space. Every combination is scored with 5-fold
+# cross-validation on the training set only; the test set is never used to tune.
+PARAM_GRID = {
+    RF_NAME: {
+        "max_depth": [4, 6, 8, 10, 12],
+        "min_samples_leaf": [5, 10, 20, 40],
+        "max_features": [1, 2],
+    },
+    LR_NAME: {"clf__C": [0.01, 0.1, 1.0, 10.0, 100.0]},
+}
+LEARNING_SIZES = [250, 500, 1000, 2000, 4000, 8000, 12000, 16000]
+
+
+def _candidates(params: dict | None = None) -> dict:
+    params = params or {}
+    rf = {**DEFAULT_PARAMS[RF_NAME], **params.get(RF_NAME, {})}
+    lr = {**DEFAULT_PARAMS[LR_NAME], **params.get(LR_NAME, {})}
     return {
         RF_NAME: RandomForestClassifier(
-            n_estimators=300,
-            max_depth=8,
-            min_samples_leaf=5,
-            class_weight="balanced",
-            random_state=SEED,
-            n_jobs=-1,
+            **rf, class_weight="balanced", random_state=SEED, n_jobs=-1,
         ),
         LR_NAME: Pipeline(
             [
                 ("scale", StandardScaler()),
-                ("clf", LogisticRegression(class_weight="balanced", max_iter=1000)),
+                ("clf", LogisticRegression(C=lr["C"], class_weight="balanced", max_iter=1000)),
             ]
         ),
     }
+
+
+def _simplest_within_one_se(cv_results) -> int:
+    """One-standard-error rule: of the settings whose score is within one
+    standard error of the best, take the simplest (shallowest trees, biggest
+    leaves, or the strongest regularisation). It avoids picking a heavier
+    model for a gain that is only noise."""
+    mean = cv_results["mean_test_score"]
+    best = int(mean.argmax())
+    n_folds = sum(1 for k in cv_results if k.startswith("split") and k.endswith("_test_score"))
+    cutoff = mean[best] - cv_results["std_test_score"][best] / np.sqrt(n_folds)
+
+    def complexity(p):
+        if "clf__C" in p:
+            return (p["clf__C"],)
+        return (p["max_depth"], -p["min_samples_leaf"], p["max_features"])
+
+    ok = [i for i in range(len(mean)) if mean[i] >= cutoff]
+    return min(ok, key=lambda i: complexity(cv_results["params"][i]))
+
+
+def tune(X_train, y_train, cv) -> tuple[dict, dict]:
+    """Grid search for both candidates. Returns the chosen settings and a report."""
+    best, report = {}, {}
+    for name, model in _candidates().items():
+        if name == RF_NAME:
+            model.set_params(n_estimators=120)  # lighter forest while searching
+        search = GridSearchCV(model, PARAM_GRID[name], scoring="f1", cv=cv, n_jobs=1,
+                              refit=False)
+        search.fit(X_train, y_train)
+        res = search.cv_results_
+        pick = _simplest_within_one_se(res)
+        chosen = {k.replace("clf__", ""): v for k, v in res["params"][pick].items()}
+        best[name] = chosen
+        scores = res["mean_test_score"]
+        report[name] = {
+            "combinations": int(len(scores)),
+            "chosen_params": chosen,
+            "chosen_cv_f1": round(float(scores[pick]), 4),
+            "best_cv_f1": round(float(scores.max()), 4),
+            "worst_cv_f1": round(float(scores.min()), 4),
+        }
+    return best, report
+
+
+def _learning_curve(model, X_train, y_train) -> list[dict]:
+    """Does more data still help? Train on growing slices, score on 5 folds."""
+    sizes = [n for n in LEARNING_SIZES if n < len(y_train) * 0.8] + [int(len(y_train) * 0.8)]
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
+    n_used, train_scores, val_scores = learning_curve(
+        clone(model), X_train, y_train, train_sizes=sizes, cv=cv, scoring="f1",
+        shuffle=True, random_state=SEED,
+    )
+    return [
+        {"rows": int(n), "train_f1": round(float(t.mean()), 4),
+         "cv_f1": round(float(v.mean()), 4), "cv_std": round(float(v.std()), 4)}
+        for n, t, v in zip(n_used, train_scores, val_scores)
+    ]
 
 
 def _scores(y_true, y_pred, y_prob) -> dict:
@@ -207,7 +283,10 @@ def _scores(y_true, y_pred, y_prob) -> dict:
     }
 
 
-def train(data_path: Path | None = None, permutations: int = 100, save: bool = True) -> dict:
+def train(data_path: Path | None = None, permutations: int = 100, save: bool = True,
+          tune_models: bool = True, params: dict | None = None) -> dict:
+    """tune_models=True runs the grid search (about two minutes on 20,000 rows).
+    With tune_models=False the settings in `params` (or the defaults) are used."""
     path = Path(data_path) if data_path else ensure_dataset()
     try:
         raw = pd.read_csv(path)
@@ -224,8 +303,12 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
     scoring = ["accuracy", "precision", "recall", "f1", "roc_auc"]
+    tuning = None
+    if tune_models:
+        params, tuning = tune(X_train, y_train, cv)
+    params = params or {}
     fitted, results, correct = {}, {}, {}
-    for name, model in _candidates().items():
+    for name, model in _candidates(params).items():
         cv_res = cross_validate(model, X_train, y_train, cv=cv, scoring=scoring)
         started = time.perf_counter()
         model.fit(X_train, y_train)
@@ -233,6 +316,8 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
         prob = model.predict_proba(X_test)[:, 1]
         pred = (prob >= DECISION_THRESHOLD).astype(int)
         correct[name] = pred == y_test
+        train_prob = model.predict_proba(X_train)[:, 1]
+        train_scores = _scores(y_train, (train_prob >= DECISION_THRESHOLD).astype(int), train_prob)
         # Computational efficiency (section 1.8): one record at a time, as the
         # web application calls it.
         if hasattr(model, "n_jobs"):
@@ -246,6 +331,8 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
         tn, fp, fn, tp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
         results[name] = {
             "test": _scores(y_test, pred, prob),
+            "train": train_scores,
+            "params": {**DEFAULT_PARAMS[name], **params.get(name, {})},
             "confusion": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
             "timing": {"fit_seconds": round(fit_seconds, 3), "predict_ms": round(predict_ms, 2)},
             "cv": {
@@ -375,12 +462,9 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
             }
         )
     light = (
-        RandomForestClassifier(
-            n_estimators=40, max_depth=8, min_samples_leaf=5,
-            class_weight="balanced", random_state=SEED, n_jobs=-1,
-        )
+        _candidates(params)[RF_NAME].set_params(n_estimators=40)
         if selected == RF_NAME
-        else _candidates()[LR_NAME]
+        else _candidates(params)[LR_NAME]
     )
     rng = np.random.default_rng(SEED)
     idx = rng.choice(len(y_train), size=min(len(y_train), 1500), replace=False)
@@ -400,6 +484,8 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
         "reject_null": bool(p_value < 0.05 and all(t["significant"] for t in indicator_tests)),
     }
 
+    curve = _learning_curve(model, X_train, y_train)
+
     trained_at = datetime.now(timezone.utc)
     version = trained_at.strftime("%Y%m%d-%H%M")
     metrics = {
@@ -414,6 +500,8 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
         "selection_reason": reason,
         "baseline": baseline,
         "comparison": comparison,
+        "tuning": tuning,
+        "learning_curve": curve,
         "calibration": calibration_report,
         "feature_ranges": feature_ranges,
         "importance": importance,
@@ -432,9 +520,11 @@ def train(data_path: Path | None = None, permutations: int = 100, save: bool = T
                 "version": version,
                 "base_rate": float(y_train.mean()),
                 "calibration": calibration,
+                "params": params,
                 "feature_ranges": feature_ranges,
             },
             MODEL_PATH,
+            compress=3,
         )
         METRICS_PATH.write_text(json.dumps(metrics, indent=2))
     return metrics
